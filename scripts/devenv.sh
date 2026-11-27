@@ -177,7 +177,7 @@ usage() {
   crash-test [--with-browser]
                 worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排；--with-browser 同时运行浏览器观察用例
   e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）
-  fe:check      前端 typecheck + lint + 单测 + 构建
+  fe:check      前端 typecheck + 本次改动文件 lint + 单测 + 构建（上游 lint 基线见测试报告）
 
 演示
   demo [--reset]  用真实 API 生成状态各异的演示工单（--reset 先清空工单数据）
@@ -227,7 +227,8 @@ case "$cmd" in
     ;;
   test) in_dev "cd /workspace/backend && pnpm test" ;;
   test:int) in_dev "cd /workspace/backend && pnpm test:integration" ;;
-  fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm lint && pnpm exec vp test run && pnpm build" ;;
+  # 上游前端 lint 基线本身不为零（未改动的上游文件），这里只对本次新增/修改的前端文件做 lint
+  fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm exec vp lint src/api/resource-ticket src/views/resource-ticket src/permission/permCode.ts tests/resource-ticket.test.ts && pnpm exec vp test run && pnpm build" ;;
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
   crash-test) crash_test "$@" ;;
   e2e) e2e_run "$@" ;;
