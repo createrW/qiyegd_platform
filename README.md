@@ -58,7 +58,7 @@ scripts/devenv.sh demo --reset   # --reset 先清空工单数据，只允许 dev
 
 ## 演示账号
 
-演示账号由 `pnpm seed:demo` 写入（不进迁移链，`NODE_ENV=production` 时拒绝执行），密码均为 **`Qy123456`**：
+演示账号由 `pnpm seed:demo` 写入（不进迁移链；只在 `NODE_ENV` 为 development 或 test 时执行，其他取值一律拒绝），密码均为 **`Qy123456`**：
 
 | 账号 | 姓名 | 部门 | 角色 | 可见菜单 |
 | --- | --- | --- | --- | --- |

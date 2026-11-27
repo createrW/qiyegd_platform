@@ -297,6 +297,17 @@ describe('工单命令（U5）', () => {
       ]
 
       expect(codes).toEqual([NOT_FOUND, NOT_FOUND, NOT_FOUND, NOT_FOUND, NOT_FOUND])
+
+      // 范围判定先于版本与状态判定：携带过期 version / expectedRound 也只返回 2001，不泄露工单存在性与状态
+      const staleCodes = [
+        await codeOf(commands.edit(aMgr, bPending, { ...content('越权修改'), version: 99 })),
+        await codeOf(commands.withdraw(aMgr, bPending, { version: 99 })),
+        await codeOf(commands.approve(aMgr, bPending, { version: 99 })),
+        await codeOf(commands.reject(aMgr, bPending, { version: 99, comment: '越权驳回' })),
+        await codeOf(commands.retry(aMgr, bFailed, { expectedRound: 0 })),
+        await codeOf(commands.approve(aMgr, bFailed, { version: 1 })),
+      ]
+      expect(staleCodes).toEqual([NOT_FOUND, NOT_FOUND, NOT_FOUND, NOT_FOUND, NOT_FOUND, NOT_FOUND])
       expect([await ticketRow(bPending), await ticketRow(bFailed)]).toEqual(before)
       for (const id of [bPending, bFailed]) {
         expect(await eventTypes(id)).toEqual([])

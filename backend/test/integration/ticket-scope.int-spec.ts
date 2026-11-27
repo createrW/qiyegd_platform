@@ -93,6 +93,24 @@ describe('数据范围与查询服务（U4）', () => {
     }
   })
 
+  it('无部门的主管：范围失败关闭——追踪列表与导出只含本人工单，审批队列为空，他人工单详情 2001', async () => {
+    await conn.query('UPDATE sys_user SET dept_id = NULL WHERE id = ?', [USERS.aMgr.uid])
+    try {
+      const noDeptMgr = await actorOf(USERS.aMgr)
+      expect(noDeptMgr.deptId).toBeNull()
+      expect(noDeptMgr.roles).toContain('res_manager')
+
+      expect(idsOf((await queries.listTrack(noDeptMgr, pageAll)).items)).toEqual([ids.aMgrPending])
+      expect(idsOf((await queries.findExportRows(noDeptMgr, {}, 100)).rows)).toEqual([ids.aMgrPending])
+      expect((await queries.listApprovals(noDeptMgr, pageAll)).items).toHaveLength(0)
+      for (const id of [ids.aEmp1Pending, ids.bEmp1Pending])
+        await expect(queries.getDetail(noDeptMgr, id)).rejects.toMatchObject({ response: { code: '2001' } })
+    }
+    finally {
+      await conn.query('UPDATE sys_user SET dept_id = ? WHERE id = ?', [USERS.aMgr.deptId, USERS.aMgr.uid])
+    }
+  })
+
   it('角色实时生效：撤销 A 主管的 res_manager 后，同一用户再次查询范围立刻退化为本人', async () => {
     await conn.query('DELETE FROM sys_user_roles WHERE user_id = ? AND role_id = 101', [USERS.aMgr.uid])
     try {

@@ -164,7 +164,8 @@ services:
       npm_config_registry: https://registry.npmjs.org/
       E2E_BASE_URL: http://web:8088
       E2E_API_BASE: http://api:7001/api
-      E2E_EVIDENCE_DIR: /workspace/docs/validation/2026-11-27-e2e
+      # 截图证据目录；可用宿主环境变量覆盖（例如收尾复核时写到被忽略的运行目录，避免改动已跟踪文件）
+      E2E_EVIDENCE_DIR: ${E2E_EVIDENCE_DIR:-/workspace/docs/validation/2026-11-27-e2e}
       QY_REDIS_HOST: redis
       QY_REDIS_PORT: '6379'
       QY_REDIS_PASSWORD: ${QY_REDIS_PASSWORD:-qiyegd_dev_redis}

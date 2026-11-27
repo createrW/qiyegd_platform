@@ -234,9 +234,9 @@ execution: code
 ### Key Technical Decisions
 
 - KTD1. 底座与模块落位：在已固定 commit 的 nest-admin（`backend/`）与 vue3-antdv-admin（`frontend/`）上新增后端模块 `resource-ticket`（工单业务）与 `mock-cloud`（模拟云接口），前端新增 `views/resource-ticket`。架构姿态：认证、RBAC、菜单、用户/部门/角色、bull/Redis、TypeORM、响应/异常/分页约定为 `reuse`；数据范围、工单状态机、可靠执行、审计事件为 `new`。不扩展上游 ResourceGuard：它只校验带 id 请求的“本人归属”、被 admin 短路、批量校验只看是否为空（`backend/src/modules/auth/guards/resource.guard.ts`），扩展会扭曲其契约。
-- KTD2. 数据范围解析在服务层统一实施：`TicketActorService` 每次请求从数据库读取调用者当前角色（RbacGuard 已用 DB 角色覆盖 `user.roles`）与 `sys_user.dept_id`，解析出 SELF/DEPT/ALL；列表、详情（含子资源）、修改、导出都经由同一个带范围的查询构造器。`admin` 与 `res_auditor` 为 ALL，`res_manager` 为 DEPT（等值 dept_id），其余为 SELF。范围外统一返回 2001“工单不存在或无权访问”。理由：上游 JWT 只含 uid/pv/roles，没有部门；实时读库使角色撤销与部门调动立即生效。代价是每次请求多一次查询。
+- KTD2. 数据范围解析在服务层统一实施：`TicketActorService` 每次请求从数据库读取调用者当前角色（RbacGuard 已用 DB 角色覆盖 `user.roles`）与 `sys_user.dept_id`，解析出 SELF/DEPT/ALL；列表、详情（含子资源）、修改、导出都经由同一个带范围的查询构造器。`admin` 与 `res_auditor` 为 ALL，`res_manager` 为 DEPT，其余为 SELF。DEPT 以调用者当前 `sys_user.dept_id` 等值比较工单的申请部门快照列 `applicant_dept_id`（不连接申请人当前部门），列表、详情、导出与审批资格（KTD3）共用这一判定；本人提交的工单在任何范围下都可见；调用者无部门时 DEPT 退化为只看本人，绝不放宽。范围外统一返回 2001“工单不存在或无权访问”。理由：上游 JWT 只含 uid/pv/roles，没有部门；实时读库使角色撤销与部门调动立即生效。代价是每次请求多一次查询。
 - KTD3. 审批资格不受 RBAC 超管短路影响：接口用 `@Perm('res:ticket:approve')`，服务层再要求调用者持有 `res_manager` 角色、所在部门等于工单的部门快照、且不是申请人。RbacGuard 对 `admin` 的整体放行（`backend/src/modules/auth/guards/rbac.guard.ts` 中 roles 含 admin 即返回 true）只能让 admin 通过 `@Perm`，过不了服务层主管判定。
-- KTD4. 状态权威与并发控制：MySQL 是唯一状态权威。所有状态迁移使用条件更新（`WHERE id AND status [AND version]`）并检查影响行数，影响 0 行即回滚并返回冲突；唯一约束兜底：审批 `unique(ticket_id)`、执行轮次 `unique(ticket_id, round_no)`、执行尝试 `unique(execution_id, attempt_no)`、提交 `unique(applicant_id, client_request_id)`。工单的 `version` 在每次写入时递增，编辑、撤回、同意、驳回都必须携带客户端看到的版本。事务内先更新工单行再插入子记录，固定加锁顺序。不使用 TypeORM `@VersionColumn`（其 save 语义不适合条件更新），也不在 HTTP 请求期间持有悲观锁。
+- KTD4. 状态权威与并发控制：MySQL 是唯一状态权威。所有状态迁移使用条件更新（`WHERE id AND status [AND version]`）并检查影响行数，影响 0 行即回滚并返回冲突；唯一约束兜底：审批 `unique(ticket_id)`、执行轮次 `unique(ticket_id, round_no)`、执行尝试 `unique(execution_id, attempt_no)`、提交 `unique(applicant_id, client_request_id)`。工单的 `version` 在每次写入时递增，编辑、撤回、同意、驳回都必须携带客户端看到的版本。事务内先更新工单行再插入子记录，固定加锁顺序。命令在条件更新之前先完成带范围的可见性判定（范围外 2001）与操作资格判定（KTD2、KTD3）；影响 0 行时只在调用者已确认可见的前提下区分状态冲突、轮次上限与版本冲突，范围外的请求无论携带何种版本都只得到 2001，不暴露工单状态。不使用 TypeORM `@VersionColumn`（其 save 语义不适合条件更新），也不在 HTTP 请求期间持有悲观锁。
 - KTD5. 提交幂等以数据库为准：前端在打开表单时生成 `clientRequestId`（UUID），提交失败保留、成功后更换；服务端保存 `client_request_id` 与规范化载荷哈希。唯一键冲突时回读已有工单：哈希相同返回该工单并标记 `replayed`，哈希不同返回 2007 幂等冲突。不挂载上游 `@Idempotence` 拦截器：它基于 60 秒 Redis 窗口且对重放作拒绝处理，与“返回同一工单”的契约冲突，过期后也不再生效。
 - KTD6. 队列复用上游基础设施：沿用 `backend/src/modules/system/task/task.module.ts` 的 `BullModule.registerQueueAsync` 写法（Redis 取自 `redis` 配置），新增队列 `res-provision`（prefix `res:provision`），jobId 为 `exec-<executionId>`（非纯数字、无冒号，遵循 `task.util.ts` 的注释约定）。job 选项：attempts 3、指数退避基数 3000ms、`removeOnComplete` 200、`removeOnFail` 500；队列设置：lockDuration 15000ms、stalledInterval 5000ms、maxStalledCount 2。不复用 `system:sys-task` 队列与 TaskModule：其 `onModuleInit` 会清空并重建系统队列，处理器还会吞掉异常导致重试不生效。
 - KTD7. 独立 worker 进程：新增 `backend/src/worker.ts`，以 `NestFactory.createApplicationContext(WorkerModule)` 启动。WorkerModule 只导入配置、日志、数据库、Redis、开通队列、工单实体、处理器、对账器与心跳，不导入 AppModule、SharedModule、TaskModule，避免 Cron 清理任务重复执行、系统队列被清空以及 Socket/SSE/Mailer 等副作用。API 进程只投递不消费。compose 中 api 与 worker 都运行一次性 `nest build` 的产物，规避 `nest start -w`（deleteOutDir）与 worker 共用 dist 的冲突。
@@ -247,7 +247,7 @@ execution: code
 - KTD12. 审计事件与导出日志自建：`res_ticket_event` 只追加、与业务变更同事务，按 `(ticket_id, id)` 排序；`res_export_log` 记录每次导出。尝试与事件中的错误信息截断到 500 字以内，只保存面向排障的摘要，不保存堆栈。上游只有登录、任务、验证码三类日志，`sys_task_log` 只能关联系统任务，不可复用。
 - KTD13. 前端落位：页面放在 `frontend/src/views/resource-ticket/**`，菜单由迁移写入 `sys_menu`（component 路径映射到 views）；详情页是隐藏菜单（show=0），通过 query 参数 `id` 定位；API 手写在 `frontend/src/api/resource-ticket/`，不放进 openapi 生成目录以免被覆盖；新权限码同步追加到 `frontend/src/permission/permCode.ts`；表格与表单复用 DynamicTable、SchemaForm、useFormModal。服务端在列表行与详情中返回 `allowedActions`，在 `GET /meta` 中返回 `canSubmit` 与不可提交原因，前端只按它们显示按钮（管理员即使绕过 `@Perm` 也看不到“新建申请”）。导出用带鉴权头的 blob 下载（上游 request 封装不处理 blob）：保存前检查响应类型，不是 CSV 时按业务码提示且不保存文件，下载期间禁用按钮。详情页轮询规则：开通中每 2 秒；待审批与仍可重试的开通失败每 10 秒；驳回、撤回、已开通、重试已达上限视为终态，停止轮询；瞬时错误按退避重试 3 次后暂停并显示“自动刷新已暂停”横幅与手动刷新按钮；收到 2001 展示不存在页面；关闭 keepAlive。worker 状态徽标在详情页与追踪页显示，独立于工单轮询每 5 秒刷新。
 - KTD14. 限流阈值可配置：上游全局 ThrottlerGuard 固定为 20 次/60 秒，而 vite 代理让所有浏览器请求来自同一 IP，会打断详情轮询与自动化测试。把 `backend/src/shared/shared.module.ts` 的阈值改为读取 `THROTTLE_LIMIT`、`THROTTLE_TTL_MS`（缺省仍为 20 与 60000），隔离环境设为 600/60 秒；工单控制器另用 `@Throttle` 放宽，mock 控制器 `@SkipThrottle`。
-- KTD15. 迁移策略：保持 `DB_SYNCHRONIZE=false`，沿用上游流程（`nest build` 后 `pnpm migration:run`）。新增两份迁移，时间戳大于 `1717007831711`：建表迁移使用单条语句、utf8mb4/InnoDB，不建到 `sys_*` 的外键，改为保存姓名与部门快照；结构性种子迁移只写任何环境都需要的数据——角色（id 100 起）、菜单与按钮（id 200 起）、角色菜单关系、参数配置键——可重复执行，down 逆序删除。演示部门与演示账号不进迁移链，由幂等脚本 `backend/scripts/seed-demo.ts`（`pnpm seed:demo`）写入：`NODE_ENV=production` 时拒绝执行，隔离环境的 bootstrap 流程调用它。演示密码按上游算法 md5(明文 + psalt) 计算。不修改 `nest_admin.sql` 与 initData。
+- KTD15. 迁移策略：保持 `DB_SYNCHRONIZE=false`，沿用上游流程（`nest build` 后 `pnpm migration:run`）。新增两份迁移，时间戳大于 `1717007831711`：建表迁移使用单条语句、utf8mb4/InnoDB，不建到 `sys_*` 的外键，改为保存姓名与部门快照；结构性种子迁移只写任何环境都需要的数据——角色（id 100 起）、菜单与按钮（id 200 起）、角色菜单关系、参数配置键——可重复执行，down 逆序删除。演示部门与演示账号不进迁移链，由幂等脚本 `backend/scripts/seed-demo.ts`（`pnpm seed:demo`）写入：只在 `NODE_ENV` 明确为 development 或 test 时执行，其他取值（含 production 与未设置）一律拒绝，隔离环境的 bootstrap 流程调用它。演示密码按上游算法 md5(明文 + psalt) 计算。不修改 `nest_admin.sql` 与 initData。
 - KTD16. 隔离运行环境（用户指令）：所有安装、构建、测试与服务运行都在 colima profile `qiyegd` 的 compose 项目中进行，服务包括 mysql、redis、dev（工具箱）、api、worker、web（vite dev，代理到 `api:7001`）以及按需启动的 e2e（Playwright）。`devenv/bootstrap.sh` 在容器内生成被 gitignore 的 `backend/.env.development`（随机 JWT 密钥、mock 令牌）与 `frontend/.env.development.local`。宿主机只编辑文件与运行 git，通过 `scripts/devenv.sh` 调用 `DOCKER_CONTEXT=colima-qiyegd docker compose`，不切换全局 docker context，端口只绑定 127.0.0.1。
 - KTD17. 测试分层：单测（ts-jest，纯函数：状态机、范围、允许操作、CSV 转义、重试判定、载荷哈希）→ 集成测试（真实 MySQL `qiyegd_test` 与 Redis 独立 DB：服务层并发、幂等、处理器幂等与对账）→ API 验收（针对运行中的 api + worker + mock：越权矩阵、全链路、失败重试、重复投递、对账补投）→ 崩溃恢复（宿主脚本编排 `kill -9` 与重启）→ 浏览器 E2E（Playwright 容器：全链路、刷新、越权页面、重试按钮）。登录验证码由测试读取 Redis `captcha:img:<id>` 获得，不在产品代码中加入绕过开关。
 
@@ -805,6 +805,7 @@ flowchart TB
 - Covers AE11. A 主管本人提交的待审批工单不出现在其 `listApprovals` 中。
 - 部门快照：员工提交后把其 `dept_id` 改到 B，A 主管仍能看到该工单，B 主管看不到。
 - 角色实时生效：把 A 主管的 `res_manager` 角色撤销后，同一会话再次查询时范围立刻退化为 SELF。
+- 无部门的主管（`dept_id` 为空）：追踪列表与导出只含本人工单，审批队列为空，他人工单详情返回 2001。
 - 详情中的事件严格按 id 升序；子资源只在工单可见时返回。
 
 **Verification:** `pnpm test:integration` 中范围用例全部通过。
@@ -828,7 +829,7 @@ flowchart TB
 - 新建 `backend/test/integration/ticket-command.int-spec.ts`
 
 **Approach:**
-1. 每个命令在 `entityManager.transaction` 内执行：先按 KTD4 条件更新工单行（含 version），影响 0 行则区分“已不可见/状态冲突/版本冲突”并抛对应业务码；再写审批、执行轮次、事件。
+1. 每个命令先经 U4 的带范围读取判定可见性（范围外抛 2001），再按 U3 判定操作资格（不具备时抛 2004、2005 等），然后在 `entityManager.transaction` 内按 KTD4 条件更新工单行（含 version）；影响 0 行时重读工单，区分状态冲突（2002）、轮次上限（2006）与版本冲突（2003）并抛对应业务码；再写审批、执行轮次、事件。
 2. 提交：先用 U3 的提交资格判定，不具备者抛 2004（审计员、管理员）或 2008（无部门）；部门快照取自调用者解析结果（客户端传入的部门、状态、申请人等字段被 DTO 白名单剔除）；唯一键冲突按 KTD5 回读。
 3. 同意与重试在事务内创建执行轮次（同意建第 1 轮，重试建 `current_round + 1` 轮，`trigger` 分别为 APPROVAL、MANUAL_RETRY），提交后调用 U7 的投递服务；重试请求携带 `expectedRound` 作为条件，防止并发重试。
 4. 控制器路由前缀 `res/tickets`，用 `definePermission('res:ticket', …)` 声明 list、create、update、read、approval、approve、retry、track、export 权限，每个接口单一权限字符串（上游数组语义为全部满足）；控制器加 `@Throttle` 放宽；`GET /meta` 只需登录，返回调用者的 `canSubmit` 与原因、worker 在线状态（在线与否以带过期时间的心跳键是否存在判定，最近心跳时间取自 `res:worker:last-seen`）、轮次上限与枚举标签；调用者范围为 ALL 时另返回部门选项（id 与名称，取自 `sys_dept`），供追踪页部门筛选使用，不为审计员授予上游部门接口权限。撤回请求体必须携带 version（KTD4）。
@@ -846,7 +847,7 @@ flowchart TB
 - Covers AE11. 主管同意本人工单返回 2005，工单保持待审批。
 - Covers AE12. 审计员调用提交、编辑、撤回、同意、驳回、重试全部被拒（无权限或 2004），状态与事件不变；管理员调用提交返回 2004，即使其账号带有部门。
 - 撤回携带过期 version 返回 2003；不携带 version 被 DTO 校验拒绝。
-- Covers AE1. A 主管对 B 部门工单调用编辑、撤回、同意、驳回、重试全部返回 2001，B 工单 version 与事件不变。
+- Covers AE1. A 主管对 B 部门工单调用编辑、撤回、同意、驳回、重试全部返回 2001，B 工单 version 与事件不变；携带过期 version 或 expectedRound 时同样只返回 2001。
 - Covers AE7. 开通失败的工单并发 5 次重试只产生 1 个新轮次；达到轮次上限后重试返回 2006；工单不在开通失败时重试返回 2002。
 - 驳回意见为空或超过 500 字被 DTO 校验拒绝；提交时附带 `status`、`applicantDeptId` 等受保护字段被忽略，部门取自服务端。
 - 入队失败（让投递服务抛错）时命令仍返回成功，轮次保持 QUEUED，并留下一条入队失败事件。
