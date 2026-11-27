@@ -112,6 +112,7 @@ stateDiagram-v2
 | 并发审批 / 审批与撤回竞争 | 事务内先做 `UPDATE … WHERE status IN (…) AND version = ?`，影响 0 行即按当前状态区分 2001/2002/2003/2006 回滚；审批表 `ticket_id` 唯一兜底（KTD4） |
 | 并发重试 | 条件 `status = PROVISION_FAILED AND current_round = expectedRound AND current_round < 3`；执行轮次 `(ticket_id, round_no)` 唯一 |
 | 重复消息 | 固定 jobId `exec-<executionId>`（bull 对已存在的 jobId 返回原 job）；执行时先锁执行轮次，终态或工单已不在本轮开通中即跳过 |
+| 执行轮次 id 复用 | 数据库重建或恢复到较早时间点而 Redis 仍保留历史 job 时，新轮次的 jobId 可能被已结束的旧 job 占用，bull 会返回旧 job 而不投递。新轮次投递前若发现同 jobId 的 job 已结束（completed/failed），先移除再投递并记告警日志；等待、执行或延迟中的 job 保持原样。对账器仍兜底（收尾复核时首次发现该问题：修复前每个新轮次都要等对账器补投，约 20–60 秒） |
 | 并发执行同一轮次 | 以数据库时间条件 `lease_until IS NULL OR lease_until < NOW(3)` 抢占租约并写入本次唯一令牌；抢不到即跳过、不调用开通接口（KTD8） |
 | 执行者停顿被接管 | 结果事务先以 `lease_owner = 本次令牌` 条件更新轮次并释放租约，影响 0 行即整笔放弃；尝试更新另以 `status = RUNNING` 条件兜底 |
 | 不重复创建实例 | 开通接口幂等键按工单（`ticket-<id>`）而非轮次；模拟云以唯一键去重，并发插入冲突时回读 |

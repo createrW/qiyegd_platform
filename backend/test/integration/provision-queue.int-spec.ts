@@ -84,6 +84,31 @@ describe('开通队列注册与投递（U7）', () => {
     expect(await service.jobState(105)).toBe('waiting')
   })
 
+  it('执行轮次 id 复用（数据库重建而 Redis 保留了已结束的旧 job）：投递前移除旧 job，新轮次立即进入等待', async () => {
+    await queue.obliterate({ force: true })
+    const takeNext = () => (queue as unknown as { getNextJob: () => Promise<Job<ProvisionJobData>> }).getNextJob()
+
+    await service.enqueue(107)
+    const completed = await takeNext()
+    await completed.moveToCompleted('done')
+    expect(await completed.getState()).toBe('completed')
+
+    await service.enqueue(108, 1)
+    const failed = await takeNext()
+    await failed.moveToFailed(new Error('模拟开通失败'))
+    expect(await failed.getState()).toBe('failed')
+
+    expect(await service.enqueue(107, 2)).toBe('exec-107')
+    expect(await service.enqueue(108, 3)).toBe('exec-108')
+    for (const [id, attempts] of [['exec-107', 2], ['exec-108', 3]] as const) {
+      const fresh = await queue.getJob(id)
+      expect(await fresh.getState()).toBe('waiting')
+      expect(fresh.attemptsMade).toBe(0)
+      expect(fresh.opts.attempts).toBe(attempts)
+    }
+    expect((await queue.getWaiting()).map(job => job.id).sort()).toEqual(['exec-107', 'exec-108'])
+  })
+
   it('经由真实 bull 失败链路复证：attemptsMade 依次为 0/1/2，重试延迟约 1×与 3×基数，第 3 次失败后进入 failed', async () => {
     await queue.obliterate({ force: true })
     const calls: { at: number, attemptsMade: number }[] = []

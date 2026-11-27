@@ -1,5 +1,5 @@
 import { InjectQueue } from '@nestjs/bull'
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import { JobStatus, Queue } from 'bull'
 
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
@@ -10,6 +10,9 @@ export type ProvisionJobState = JobStatus | 'stuck' | 'missing'
 /** bull 中仍会被处理的状态：对账器视为健康，不补投 */
 const LIVE_STATES = new Set<ProvisionJobState>(['waiting', 'active', 'delayed', 'paused'])
 
+/** 已结束且仍被保留（removeOnComplete/removeOnFail）的状态 */
+const FINISHED_STATES = new Set<ProvisionJobState>(['completed', 'failed'])
+
 /**
  * 事务提交后的投递与对账补投（KTD9）。
  * 去重依赖固定 jobId：job 仍存在时重复 add 返回原 job（bull addJob-6.lua）；
@@ -17,19 +20,28 @@ const LIVE_STATES = new Set<ProvisionJobState>(['waiting', 'active', 'delayed', 
  */
 @Injectable()
 export class ProvisionQueueService {
+  private readonly logger = new Logger(ProvisionQueueService.name)
+
   constructor(
     @InjectQueue(PROVISION_QUEUE) private readonly queue: Queue<ProvisionJobData>,
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
   ) {}
 
+  /**
+   * 为新建的执行轮次投递 job。每个轮次只投递一次，同 jobId 的 job 若已结束，说明执行轮次 id 被复用
+   * （数据库重建或恢复到较早时间点，而 Redis 仍保留历史 job）：不移除的话 bull 会直接返回旧 job、
+   * 不再投递，新轮次只能等对账器补投。仍在等待/执行/延迟中的 job 保持原样，靠固定 jobId 去重。
+   */
   async enqueue(executionId: number, attempts: number = this.config.provisionAttempts): Promise<string> {
-    const job = await this.queue.add(PROVISION_JOB, { executionId }, {
-      jobId: provisionJobId(executionId),
-      attempts,
-      backoff: { type: 'exponential', delay: this.config.backoffMs },
-      ...PROVISION_JOB_KEEP,
-    })
-    return String(job.id)
+    const stale = await this.queue.getJob(provisionJobId(executionId))
+    if (stale) {
+      const state = (await stale.getState()) as ProvisionJobState
+      if (FINISHED_STATES.has(state)) {
+        this.logger.warn(`执行轮次 ${executionId} 的 jobId 被已结束的旧 job 占用（${state}），疑似执行轮次 id 复用，移除后重新投递`)
+        await stale.remove()
+      }
+    }
+    return this.add(executionId, attempts)
   }
 
   async jobState(executionId: number): Promise<ProvisionJobState> {
@@ -50,7 +62,17 @@ export class ProvisionQueueService {
       return { action: 'healthy', previousState }
     if (job)
       await job.remove()
-    await this.enqueue(executionId, attempts)
+    await this.add(executionId, attempts)
     return { action: 'requeued', previousState }
+  }
+
+  private async add(executionId: number, attempts: number): Promise<string> {
+    const job = await this.queue.add(PROVISION_JOB, { executionId }, {
+      jobId: provisionJobId(executionId),
+      attempts,
+      backoff: { type: 'exponential', delay: this.config.backoffMs },
+      ...PROVISION_JOB_KEEP,
+    })
+    return String(job.id)
   }
 }
