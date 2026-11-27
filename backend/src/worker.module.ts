@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
+import { ScheduleModule } from '@nestjs/schedule'
 import { ClsModule } from 'nestjs-cls'
 
 import config from '~/config'
@@ -25,6 +26,8 @@ import { TicketWorkerModule } from './modules/resource-ticket/worker/ticket-work
     // 上游数据库模块的 UniqueConstraint 依赖 ClsService
     ClsModule.forRoot({ global: true }),
     LoggerModule.forRoot(),
+    // 对账器的定时扫描；不引入上游 CronService 等定时任务
+    ScheduleModule.forRoot(),
     DatabaseModule,
     RedisModule,
     TicketWorkerModule,
