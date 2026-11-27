@@ -1,0 +1,6 @@
+[Nest] 7  - 11/28/2026, 4:31:04 AM    WARN [ProvisionReconcilerService] 对账提前结束：执行轮次 38 Redis 操作 ensureRequeued(38) 超过等待上限 3000ms，已放弃等待；该轮次已回滚，其余 0 条候选留待下次扫描
+[Nest] 7  - 11/28/2026, 4:31:19 AM    WARN [ProvisionReconcilerService] 对账提前结束：执行轮次 38 Redis 操作 ensureRequeued(38) 超过等待上限 3000ms，已放弃等待；该轮次已回滚，其余 0 条候选留待下次扫描
+[Nest] 7  - 11/28/2026, 4:32:34 AM    WARN [ProvisionReconcilerService] 对账提前结束：执行轮次 40 Redis 操作 ensureRequeued(40) 超过等待上限 3000ms，已放弃等待；该轮次已回滚，其余 0 条候选留待下次扫描
+[Nest] 7  - 11/28/2026, 4:32:49 AM    WARN [ProvisionReconcilerService] 对账提前结束：执行轮次 40 Redis 操作 ensureRequeued(40) 超过等待上限 3000ms，已放弃等待；该轮次已回滚，其余 0 条候选留待下次扫描
+[Nest] 7  - 11/28/2026, 4:33:49 AM    WARN [ProvisionReconcilerService] 对账提前结束：执行轮次 42 Redis 操作 ensureRequeued(42) 超过等待上限 3000ms，已放弃等待；该轮次已回滚，其余 0 条候选留待下次扫描
+[Nest] 7  - 11/28/2026, 4:34:04 AM    WARN [ProvisionReconcilerService] 对账提前结束：执行轮次 42 Redis 操作 ensureRequeued(42) 超过等待上限 3000ms，已放弃等待；该轮次已回滚，其余 0 条候选留待下次扫描

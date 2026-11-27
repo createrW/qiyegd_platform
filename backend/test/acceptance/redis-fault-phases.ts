@@ -272,8 +272,13 @@ async function verify(mode: FaultMode): Promise<void> {
       assert(types.at(-1) === 'PROVISIONED', `工单 ${ticketId} 的最后一个事件应为 PROVISIONED`)
       const counts = await mockCounts(db, ticketId)
       assert(counts.instances === 1, `工单 ${ticketId} 的模拟云实例应为 1，实际 ${counts.instances}`)
-      if (ticketId === state.candidateTicketId)
-        assert(types.includes('EXECUTION_REQUEUED'), `对账候选 ${ticketId} 应出现系统补投事件`)
+      if (ticketId === state.candidateTicketId) {
+        // 对账补投超过等待上限被放弃后，滞留在 ioredis 离线队列或 socket 中的命令可能在 Redis 恢复后迟到成功：job 照常被处理，
+        // 但已回滚的事务里没有补投事件（计划 002 KTD3 已接受的审计空缺）。两种恢复路径都只开通一次，这里如实记录走了哪一条
+        obs(types.includes('EXECUTION_REQUEUED')
+          ? `对账候选 ${ticketId} 由对账器补投恢复（有 EXECUTION_REQUEUED 事件）`
+          : `对账候选 ${ticketId} 由迟到成功的补投命令恢复（无 EXECUTION_REQUEUED 事件，属已知审计空缺）`)
+      }
       if (mode === 'acl')
         assert(types.includes('ENQUEUE_FAILED') && types.includes('EXECUTION_REQUEUED'), `工单 ${ticketId} 应先入队失败、再由对账补投`)
     }

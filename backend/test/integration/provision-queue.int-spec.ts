@@ -7,6 +7,7 @@ import { Job, Queue } from 'bull'
 
 import { provisionQueueOptions } from '~/modules/resource-ticket/queue/provision-queue.module'
 import { ProvisionQueueService } from '~/modules/resource-ticket/queue/provision-queue.service'
+import { RedisOpTimeoutError } from '~/modules/resource-ticket/queue/redis-timeout'
 import { RES_TICKET_CONFIG } from '~/modules/resource-ticket/resource-ticket.config'
 import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData } from '~/modules/resource-ticket/resource-ticket.constants'
 
@@ -14,6 +15,7 @@ import { testConfig } from '../support/test-app'
 import { TEST_QUEUE_PREFIX, testRedisOptions } from '../support/test-redis'
 
 const BACKOFF_MS = 300
+const REDIS_OP_TIMEOUT_MS = 500
 
 describe('开通队列注册与投递（U7）', () => {
   let moduleRef: TestingModule
@@ -21,7 +23,7 @@ describe('开通队列注册与投递（U7）', () => {
   let queue: Queue<ProvisionJobData>
 
   beforeAll(async () => {
-    const cfg = testConfig({ backoffMs: BACKOFF_MS, queuePrefix: TEST_QUEUE_PREFIX })
+    const cfg = testConfig({ backoffMs: BACKOFF_MS, queuePrefix: TEST_QUEUE_PREFIX, redisOpTimeoutMs: REDIS_OP_TIMEOUT_MS })
     moduleRef = await Test.createTestingModule({
       imports: [BullModule.registerQueue({ name: PROVISION_QUEUE, ...provisionQueueOptions(testRedisOptions(), cfg) })],
       providers: [{ provide: RES_TICKET_CONFIG, useValue: cfg }, ProvisionQueueService],
@@ -152,5 +154,18 @@ describe('开通队列注册与投递（U7）', () => {
     // 指数退避：round((2^1 − 1) × 300) = 300ms，round((2^2 − 1) × 300) = 900ms（允许调度误差）
     expect(calls[1].at - calls[0].at).toBeGreaterThanOrEqual(BACKOFF_MS * 0.9)
     expect(calls[2].at - calls[1].at).toBeGreaterThanOrEqual(BACKOFF_MS * 3 * 0.9)
+  })
+  it('计划 002 KTD3：Redis 永不返回时，enqueue 与 ensureRequeued 都在等待上限内以 RedisOpTimeoutError 失败', async () => {
+    const hang = jest.spyOn(queue, 'getJob').mockImplementation(() => new Promise<never>(() => {}))
+    try {
+      for (const run of [() => service.enqueue(301), () => service.ensureRequeued(302, 3)]) {
+        const startedAt = Date.now()
+        await expect(run()).rejects.toThrow(RedisOpTimeoutError)
+        expect(Date.now() - startedAt).toBeLessThan(REDIS_OP_TIMEOUT_MS + 1000)
+      }
+    }
+    finally {
+      hang.mockRestore()
+    }
   })
 })

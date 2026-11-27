@@ -3,6 +3,7 @@
  */
 import { randomUUID } from 'node:crypto'
 
+import { getQueueToken } from '@nestjs/bull'
 import { ArgumentMetadata, ValidationPipe } from '@nestjs/common'
 import { TestingModule } from '@nestjs/testing'
 import mysql from 'mysql2/promise'
@@ -22,6 +23,7 @@ import { RejectTicketDto } from '~/modules/resource-ticket/dto/decision.dto'
 import { UpdateTicketDto } from '~/modules/resource-ticket/dto/update-ticket.dto'
 import { VersionDto } from '~/modules/resource-ticket/dto/version.dto'
 import { ProvisionQueueService } from '~/modules/resource-ticket/queue/provision-queue.service'
+import { PROVISION_QUEUE } from '~/modules/resource-ticket/resource-ticket.constants'
 import { TicketActorService } from '~/modules/resource-ticket/services/ticket-actor.service'
 import { TicketCommandService } from '~/modules/resource-ticket/services/ticket-command.service'
 import { TicketEventService } from '~/modules/resource-ticket/services/ticket-event.service'
@@ -506,6 +508,45 @@ describe('工单命令（U5）', () => {
       )
       expect(rows[0]).toMatchObject({ actor_type: 'SYSTEM', execution_id: execution.id })
       expect(JSON.stringify(rows[0].detail)).toContain('ECONNREFUSED')
+    })
+
+    it('计划 002 AE4：Redis 卡住时真实投递服务在等待上限内放弃，同意仍及时返回成功并留下入队失败事件', async () => {
+      const hangingQueue = { getJob: () => new Promise<never>(() => {}), add: () => new Promise<never>(() => {}) }
+      const limited = await createTicketTestingModule([
+        TicketActorService,
+        TicketQueryService,
+        TicketEventService,
+        TicketCommandService,
+        ProvisionQueueService,
+        { provide: getQueueToken(PROVISION_QUEUE), useValue: hangingQueue },
+      ], { config: { redisOpTimeoutMs: 500 } })
+      try {
+        const id = await insertTicket(conn, { applicant: USERS.aEmp1 })
+        const aMgr = await limited.get(TicketActorService).resolve({ uid: USERS.aMgr.uid })
+        const startedAt = Date.now()
+
+        const view = await limited.get(TicketCommandService).approve(aMgr, id, { version: 1 })
+
+        const elapsed = Date.now() - startedAt
+        expect(view.status).toBe(TicketStatus.PROVISIONING)
+        expect(elapsed).toBeGreaterThanOrEqual(450)
+        expect(elapsed).toBeLessThan(500 + 2000)
+        const [execution] = await executions(id)
+        expect(execution.status).toBe(ExecutionStatus.QUEUED)
+        expect(await eventTypes(id)).toEqual([
+          TicketEventType.APPROVED,
+          TicketEventType.EXECUTION_QUEUED,
+          TicketEventType.ENQUEUE_FAILED,
+        ])
+        const [rows] = await conn.query<mysql.RowDataPacket[]>(
+          'SELECT detail FROM res_ticket_event WHERE ticket_id = ? AND event_type = ?',
+          [id, TicketEventType.ENQUEUE_FAILED],
+        )
+        expect(JSON.stringify(rows[0].detail)).toContain('超过等待上限 500ms')
+      }
+      finally {
+        await limited.close()
+      }
     })
   })
 

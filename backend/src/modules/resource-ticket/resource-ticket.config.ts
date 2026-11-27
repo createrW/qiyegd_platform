@@ -22,6 +22,8 @@ export interface ResTicketConfig {
   providerTimeoutMs: number
   /** 执行租约时长 */
   leaseMs: number
+  /** 入队与对账补投等待 Redis 的上限（计划 002 KTD3）：超时即放弃等待，底层命令不会被取消 */
+  redisOpTimeoutMs: number
   /** bull Redis 前缀 */
   queuePrefix: string
   queueLockMs: number
@@ -64,6 +66,7 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
     backoffMs: intEnv(env, 'RES_PROVISION_BACKOFF_MS', 3000),
     providerTimeoutMs: intEnv(env, 'RES_PROVIDER_TIMEOUT_MS', 5000),
     leaseMs: intEnv(env, 'RES_PROVISION_LEASE_MS', 7000),
+    redisOpTimeoutMs: intEnv(env, 'RES_REDIS_OP_TIMEOUT_MS', 3000),
     queuePrefix: (env.RES_QUEUE_PREFIX ?? '').trim() || DEFAULT_PROVISION_QUEUE_PREFIX,
     queueLockMs: intEnv(env, 'RES_QUEUE_LOCK_MS', 15000),
     queueStalledIntervalMs: intEnv(env, 'RES_QUEUE_STALLED_INTERVAL_MS', 5000),
@@ -85,13 +88,16 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
 
 export const MIN_MOCK_TOKEN_LENGTH = 32
 
-/** 时序不变量：调用超时 < 租约 < lockDuration/2；超时 < mock 延迟 < 超时 + 退避基数；对账最小年龄 > lockDuration */
+/** 时序不变量：调用超时 < 租约 < lockDuration/2；Redis 操作等待上限 < 租约；超时 < mock 延迟 < 超时 + 退避基数；对账最小年龄 > lockDuration */
 export function timingViolations(cfg: ResTicketConfig): string[] {
   const violations: string[] = []
   if (!(cfg.providerTimeoutMs < cfg.leaseMs))
     violations.push(`调用超时 ${cfg.providerTimeoutMs}ms 必须小于租约 ${cfg.leaseMs}ms`)
   if (!(cfg.leaseMs < cfg.queueLockMs / 2))
     violations.push(`租约 ${cfg.leaseMs}ms 必须小于 lockDuration 的一半 ${cfg.queueLockMs / 2}ms`)
+  // 持有租约的执行者写结果时可能被对账器的行锁短暂阻塞，阻塞时长受此上限约束，须短于租约
+  if (!(cfg.redisOpTimeoutMs < cfg.leaseMs))
+    violations.push(`Redis 操作等待上限 ${cfg.redisOpTimeoutMs}ms 必须小于租约 ${cfg.leaseMs}ms`)
   if (!(cfg.providerTimeoutMs < cfg.mockCloud.timeoutDelayMs && cfg.mockCloud.timeoutDelayMs < cfg.providerTimeoutMs + cfg.backoffMs))
     violations.push(`mock 超时延迟 ${cfg.mockCloud.timeoutDelayMs}ms 必须介于调用超时 ${cfg.providerTimeoutMs}ms 与“超时 + 退避基数” ${cfg.providerTimeoutMs + cfg.backoffMs}ms 之间`)
   if (!(cfg.reconcileMinAgeMs > cfg.queueLockMs))

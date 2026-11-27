@@ -10,6 +10,7 @@ import { TicketAttemptEntity } from '../entities/ticket-attempt.entity'
 import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
 import { TicketEntity } from '../entities/ticket.entity'
 import { ProvisionQueueService } from '../queue/provision-queue.service'
+import { RedisOpTimeoutError } from '../queue/redis-timeout'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionJobId } from '../resource-ticket.constants'
 import { EventActor, TicketEventService } from '../services/ticket-event.service'
@@ -25,6 +26,8 @@ export enum ReconcileAction {
 export interface ReconcileReport {
   scanned: number
   results: { executionId: number, action: ReconcileAction }[]
+  /** 本次扫描因 Redis 操作超过等待上限而提前结束：当前候选已回滚，其余候选留待下一周期 */
+  aborted?: { executionId: number, reason: string }
 }
 
 export const RECONCILE_INTERVAL_NAME = 'res-provision-reconcile'
@@ -74,6 +77,8 @@ export class ProvisionReconcilerService implements OnApplicationBootstrap {
       const acted = report.results.filter(result => result.action === ReconcileAction.REQUEUED || result.action === ReconcileAction.FAILED)
       if (acted.length > 0)
         this.logger.log(`对账完成：扫描 ${report.scanned} 条，处理 ${acted.map(result => `${result.executionId}:${result.action}`).join(', ')}`)
+      if (report.aborted)
+        this.logger.warn(`对账提前结束：执行轮次 ${report.aborted.executionId} ${report.aborted.reason}；该轮次已回滚，其余 ${report.scanned - report.results.length - 1} 条候选留待下次扫描`)
     }
     catch (error) {
       this.logger.error(`对账失败：${(error as Error)?.message}`)
@@ -88,8 +93,17 @@ export class ProvisionReconcilerService implements OnApplicationBootstrap {
     if (ids.length >= this.config.reconcileBatchSize)
       this.logger.warn(`本次对账达到单批上限 ${this.config.reconcileBatchSize}，其余候选留待下次扫描`)
     const results: ReconcileReport['results'] = []
-    for (const executionId of ids)
-      results.push({ executionId, action: await this.reconcileOne(executionId) })
+    for (const executionId of ids) {
+      try {
+        results.push({ executionId, action: await this.reconcileOne(executionId) })
+      }
+      catch (error) {
+        // Redis 卡住时不再逐条各等一次上限：当前行事务已因异常回滚并释放行锁，结束本次扫描，下一周期重试（计划 002 KTD3）
+        if (error instanceof RedisOpTimeoutError)
+          return { scanned: ids.length, results, aborted: { executionId, reason: error.message } }
+        throw error
+      }
+    }
     return { scanned: ids.length, results }
   }
 

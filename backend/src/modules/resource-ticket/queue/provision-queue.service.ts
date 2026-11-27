@@ -4,6 +4,7 @@ import { JobStatus, Queue } from 'bull'
 
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { PROVISION_JOB, PROVISION_JOB_KEEP, PROVISION_QUEUE, ProvisionJobData, provisionJobId } from '../resource-ticket.constants'
+import { withRedisTimeout } from './redis-timeout'
 
 export type ProvisionJobState = JobStatus | 'stuck' | 'missing'
 
@@ -31,17 +32,20 @@ export class ProvisionQueueService {
    * 为新建的执行轮次投递 job。每个轮次只投递一次，同 jobId 的 job 若已结束，说明执行轮次 id 被复用
    * （数据库重建或恢复到较早时间点，而 Redis 仍保留历史 job）：不移除的话 bull 会直接返回旧 job、
    * 不再投递，新轮次只能等对账器补投。仍在等待/执行/延迟中的 job 保持原样，靠固定 jobId 去重。
+   * 整个操作受 Redis 等待上限约束（计划 002 KTD3），超时抛 RedisOpTimeoutError，由调用方按入队失败处理。
    */
   async enqueue(executionId: number, attempts: number = this.config.provisionAttempts): Promise<string> {
-    const stale = await this.queue.getJob(provisionJobId(executionId))
-    if (stale) {
-      const state = (await stale.getState()) as ProvisionJobState
-      if (FINISHED_STATES.has(state)) {
-        this.logger.warn(`执行轮次 ${executionId} 的 jobId 被已结束的旧 job 占用（${state}），疑似执行轮次 id 复用，移除后重新投递`)
-        await stale.remove()
+    return withRedisTimeout(`enqueue(${executionId})`, this.config.redisOpTimeoutMs, async () => {
+      const stale = await this.queue.getJob(provisionJobId(executionId))
+      if (stale) {
+        const state = (await stale.getState()) as ProvisionJobState
+        if (FINISHED_STATES.has(state)) {
+          this.logger.warn(`执行轮次 ${executionId} 的 jobId 被已结束的旧 job 占用（${state}），疑似执行轮次 id 复用，移除后重新投递`)
+          await stale.remove()
+        }
       }
-    }
-    return this.add(executionId, attempts)
+      return this.add(executionId, attempts)
+    })
   }
 
   async jobState(executionId: number): Promise<ProvisionJobState> {
@@ -54,16 +58,19 @@ export class ProvisionQueueService {
   /**
    * 对账补投：job 仍在等待/执行/延迟中视为健康；缺失、已完成、已失败或卡住时先删除旧 job，
    * 再以剩余自动尝试次数重新加入。返回实际动作，供调用方写事件。
+   * 对账器在持有轮次行锁的事务内调用，因此整个操作受 Redis 等待上限约束（计划 002 KTD3），超时抛 RedisOpTimeoutError。
    */
   async ensureRequeued(executionId: number, attempts: number): Promise<{ action: 'healthy' | 'requeued', previousState: ProvisionJobState }> {
-    const job = await this.queue.getJob(provisionJobId(executionId))
-    const previousState: ProvisionJobState = job ? ((await job.getState()) as ProvisionJobState) : 'missing'
-    if (LIVE_STATES.has(previousState))
-      return { action: 'healthy', previousState }
-    if (job)
-      await job.remove()
-    await this.add(executionId, attempts)
-    return { action: 'requeued', previousState }
+    return withRedisTimeout(`ensureRequeued(${executionId})`, this.config.redisOpTimeoutMs, async () => {
+      const job = await this.queue.getJob(provisionJobId(executionId))
+      const previousState: ProvisionJobState = job ? ((await job.getState()) as ProvisionJobState) : 'missing'
+      if (LIVE_STATES.has(previousState))
+        return { action: 'healthy' as const, previousState }
+      if (job)
+        await job.remove()
+      await this.add(executionId, attempts)
+      return { action: 'requeued' as const, previousState }
+    })
   }
 
   private async add(executionId: number, attempts: number): Promise<string> {

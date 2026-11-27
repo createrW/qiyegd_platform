@@ -25,7 +25,7 @@ import { openTestConnection, resetTicketTables } from '../support/test-db'
 import { TEST_QUEUE_PREFIX, testRedisOptions } from '../support/test-redis'
 import { insertAttempt, insertExecution, insertTicket, USERS } from '../support/ticket-fixtures'
 
-const cfg = testConfig({ queuePrefix: TEST_QUEUE_PREFIX })
+const cfg = testConfig({ queuePrefix: TEST_QUEUE_PREFIX, redisOpTimeoutMs: 1000 })
 
 describe('对账器（U10）', () => {
   let moduleRef: TestingModule
@@ -233,5 +233,79 @@ describe('对账器（U10）', () => {
     expect(first.results.map(result => result.executionId)).toEqual(created.slice(0, 2).map(item => item.executionId))
     const second = await limited.reconcile()
     expect(second.results.map(result => result.executionId)).toEqual([created[2].executionId])
+  })
+  describe('Redis 卡住时的有界等待（计划 002 U3）', () => {
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+    /** 另一连接对执行轮次行加锁：能立即拿到锁，说明对账事务已回滚并释放了行锁 */
+    async function lockNowait(executionId: number): Promise<number> {
+      await conn.beginTransaction()
+      try {
+        const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT id FROM res_ticket_execution WHERE id = ? FOR UPDATE NOWAIT', [executionId])
+        return rows.length
+      }
+      finally {
+        await conn.rollback()
+      }
+    }
+
+    it('covers AE3：补投时 Redis 永不返回，对账在等待上限内结束本次扫描并回滚，行锁随即可得，轮次与事件均未改变', async () => {
+      const { ticketId, executionId } = await candidate()
+      const before = await row('res_ticket_execution', executionId)
+      const hang = jest.spyOn(queue, 'getJob').mockImplementation(() => new Promise<never>(() => {}))
+      const startedAt = Date.now()
+      const report = await reconciler.reconcile().finally(() => hang.mockRestore())
+      const elapsed = Date.now() - startedAt
+
+      expect(report.aborted).toEqual({ executionId, reason: expect.stringContaining(`超过等待上限 ${cfg.redisOpTimeoutMs}ms`) })
+      expect(report.results).toEqual([])
+      expect(elapsed).toBeGreaterThanOrEqual(cfg.redisOpTimeoutMs - 50)
+      expect(elapsed).toBeLessThan(cfg.redisOpTimeoutMs + 2000)
+      expect(await lockNowait(executionId)).toBe(1)
+      const after = await row('res_ticket_execution', executionId)
+      expect(after).toMatchObject({ status: before.status, job_id: before.job_id, updated_at: before.updated_at })
+      expect(await events(ticketId)).toEqual([])
+    })
+
+    it('首条候选超时即结束本次扫描：其余候选本次未访问 Redis，Redis 恢复后的下一次扫描全部补投', async () => {
+      const created = [await candidate(), await candidate(), await candidate()]
+      const hang = jest.spyOn(queue, 'getJob').mockImplementation(() => new Promise<never>(() => {}))
+      let getJobCalls = 0
+      const first = await reconciler.reconcile().finally(() => {
+        getJobCalls = hang.mock.calls.length
+        hang.mockRestore()
+      })
+
+      expect(getJobCalls).toBe(1)
+      expect(first.aborted?.executionId).toBe(created[0].executionId)
+      expect(first.results).toEqual([])
+      const second = await reconciler.reconcile()
+      expect(second.aborted).toBeUndefined()
+      expect(created.map(item => actionOf(second, item.executionId))).toEqual([ReconcileAction.REQUEUED, ReconcileAction.REQUEUED, ReconcileAction.REQUEUED])
+    })
+
+    it('补投命令在超时后才迟到成功：本次不写补投事件；下一次对账判为健康、不重复补投，队列中恰好一个该 jobId 的 job', async () => {
+      const { ticketId, executionId } = await candidate()
+      const realAdd = queue.add.bind(queue) as (...args: unknown[]) => Promise<Job<ProvisionJobData>>
+      let lateAdd: Promise<Job<ProvisionJobData>> | undefined
+      const delayed = jest.spyOn(queue, 'add').mockImplementation(((...args: unknown[]) => {
+        lateAdd = sleep(cfg.redisOpTimeoutMs + 300).then(() => realAdd(...args))
+        return lateAdd
+      }) as never)
+      const first = await reconciler.reconcile().finally(() => delayed.mockRestore())
+
+      expect(first.aborted?.executionId).toBe(executionId)
+      await lateAdd
+      // 已知且可接受的审计空缺：补投事务已回滚，迟到成功的 job 没有对应的 EXECUTION_REQUEUED，job_id 与 updated_at 也未刷新；
+      // 开通仍按工单幂等键去重，不会重复开通
+      expect((await events(ticketId)).map(event => event.event_type)).not.toContain(TicketEventType.EXECUTION_REQUEUED)
+      expect(await (await queue.getJob(`exec-${executionId}`))?.getState()).toBe('waiting')
+
+      const second = await reconciler.reconcile()
+      expect(actionOf(second, executionId)).toBe(ReconcileAction.HEALTHY)
+      expect((await events(ticketId)).map(event => event.event_type)).not.toContain(TicketEventType.EXECUTION_REQUEUED)
+      const live = await queue.getJobs(['waiting', 'active', 'delayed', 'paused'])
+      expect(live.filter(job => String(job.id) === `exec-${executionId}`)).toHaveLength(1)
+    })
   })
 })
