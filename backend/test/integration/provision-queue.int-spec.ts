@@ -109,6 +109,26 @@ describe('开通队列注册与投递（U7）', () => {
     expect((await queue.getWaiting()).map(job => job.id).sort()).toEqual(['exec-107', 'exec-108'])
   })
 
+  it('同 jobId 的 job 仍在执行或延迟中时不被移除：重复 enqueue 返回原 job，状态与选项不变', async () => {
+    await queue.obliterate({ force: true })
+    const takeNext = () => (queue as unknown as { getNextJob: () => Promise<Job<ProvisionJobData>> }).getNextJob()
+
+    await service.enqueue(109)
+    const active = await takeNext()
+    expect(await active.getState()).toBe('active')
+    expect(await service.enqueue(109, 1)).toBe('exec-109')
+    const stillActive = await queue.getJob('exec-109')
+    expect(await stillActive.getState()).toBe('active')
+    expect(stillActive.opts.attempts).toBe(3)
+
+    await queue.add(PROVISION_JOB, { executionId: 110 }, { jobId: 'exec-110', attempts: 2, delay: 60_000 })
+    expect(await service.enqueue(110, 3)).toBe('exec-110')
+    const stillDelayed = await queue.getJob('exec-110')
+    expect(await stillDelayed.getState()).toBe('delayed')
+    expect(stillDelayed.opts.attempts).toBe(2)
+    expect(await queue.getWaitingCount()).toBe(0)
+  })
+
   it('经由真实 bull 失败链路复证：attemptsMade 依次为 0/1/2，重试延迟约 1×与 3×基数，第 3 次失败后进入 failed', async () => {
     await queue.obliterate({ force: true })
     const calls: { at: number, attemptsMade: number }[] = []
