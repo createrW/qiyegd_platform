@@ -92,3 +92,58 @@ export enum OsImage {
   DEBIAN_12 = 'debian-12',
   ROCKY_9 = 'rocky-9',
 }
+
+export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
+  [TicketStatus.PENDING_APPROVAL]: '待审批',
+  [TicketStatus.REJECTED]: '已驳回',
+  [TicketStatus.WITHDRAWN]: '已撤回',
+  [TicketStatus.PROVISIONING]: '开通中',
+  [TicketStatus.PROVISIONED]: '已开通',
+  [TicketStatus.PROVISION_FAILED]: '开通失败',
+}
+
+export const EXECUTION_STATUS_LABELS: Record<ExecutionStatus, string> = {
+  [ExecutionStatus.QUEUED]: '排队中',
+  [ExecutionStatus.RUNNING]: '执行中',
+  [ExecutionStatus.RETRY_WAIT]: '等待重试',
+  [ExecutionStatus.SUCCEEDED]: '成功',
+  [ExecutionStatus.FAILED]: '失败',
+}
+
+export const ATTEMPT_STATUS_LABELS: Record<AttemptStatus, string> = {
+  [AttemptStatus.RUNNING]: '执行中',
+  [AttemptStatus.SUCCEEDED]: '成功',
+  [AttemptStatus.FAILED]: '失败',
+  [AttemptStatus.INTERRUPTED]: '中断',
+}
+
+export const EVENT_TYPE_LABELS: Record<TicketEventType, string> = {
+  [TicketEventType.SUBMITTED]: '提交申请',
+  [TicketEventType.UPDATED]: '修改申请',
+  [TicketEventType.WITHDRAWN]: '撤回申请',
+  [TicketEventType.APPROVED]: '审批通过',
+  [TicketEventType.REJECTED]: '审批驳回',
+  [TicketEventType.RETRY_REQUESTED]: '发起重试',
+  [TicketEventType.EXECUTION_QUEUED]: '开通任务入队',
+  [TicketEventType.ENQUEUE_FAILED]: '入队失败，等待系统对账',
+  [TicketEventType.EXECUTION_REQUEUED]: '系统对账补投',
+  [TicketEventType.ATTEMPT_STARTED]: '开始尝试开通',
+  [TicketEventType.ATTEMPT_INTERRUPTED]: '尝试被中断',
+  [TicketEventType.ATTEMPT_FAILED]: '尝试失败',
+  [TicketEventType.RETRY_SCHEDULED]: '等待自动重试',
+  [TicketEventType.ATTEMPT_SUCCEEDED]: '尝试成功',
+  [TicketEventType.EXECUTION_FAILED]: '本轮开通失败',
+  [TicketEventType.PROVISIONED]: '开通完成',
+}
+
+export const SPEC_LABELS: Record<InstanceSpec, string> = {
+  [InstanceSpec.SMALL]: '2 核 4G',
+  [InstanceSpec.MEDIUM]: '4 核 8G',
+  [InstanceSpec.LARGE]: '8 核 16G',
+}
+
+export const OS_IMAGE_LABELS: Record<OsImage, string> = {
+  [OsImage.UBUNTU_24_04]: 'Ubuntu 24.04',
+  [OsImage.DEBIAN_12]: 'Debian 12',
+  [OsImage.ROCKY_9]: 'Rocky Linux 9',
+}
