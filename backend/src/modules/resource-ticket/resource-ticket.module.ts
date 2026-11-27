@@ -12,6 +12,7 @@ import { assertTimingInvariants, RES_TICKET_CONFIG, ResTicketConfig } from './re
 import { TicketActorService } from './services/ticket-actor.service'
 import { TicketCommandService } from './services/ticket-command.service'
 import { TicketEventService } from './services/ticket-event.service'
+import { TicketExportService } from './services/ticket-export.service'
 import { TicketQueryService } from './services/ticket-query.service'
 import { WorkerStatusService } from './services/worker-status.service'
 import { TicketController } from './ticket.controller'
@@ -29,7 +30,14 @@ export const RES_TICKET_ENTITIES = [
 @Module({
   imports: [TypeOrmModule.forFeature(RES_TICKET_ENTITIES), ProvisionQueueModule],
   controllers: [TicketController],
-  providers: [TicketActorService, TicketQueryService, TicketCommandService, TicketEventService, WorkerStatusService],
+  providers: [
+    TicketActorService,
+    TicketQueryService,
+    TicketCommandService,
+    TicketEventService,
+    TicketExportService,
+    WorkerStatusService,
+  ],
   exports: [TicketActorService, TicketQueryService, TicketEventService],
 })
 export class ResourceTicketModule implements OnModuleInit {

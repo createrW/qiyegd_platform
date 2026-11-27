@@ -1,9 +1,12 @@
-import { Body, Controller, Get, Inject, Post, Put, Query } from '@nestjs/common'
+import { Body, Controller, Get, Inject, Post, Put, Query, Res } from '@nestjs/common'
 import { ApiOperation, ApiTags } from '@nestjs/swagger'
 import { Throttle } from '@nestjs/throttler'
+import { FastifyReply } from 'fastify'
 
+import { Bypass } from '~/common/decorators/bypass.decorator'
 import { IdParam } from '~/common/decorators/id-param.decorator'
 import { ApiSecurityAuth } from '~/common/decorators/swagger.decorator'
+import { PagerDto } from '~/common/dto/pager.dto'
 import { ErrorEnum } from '~/constants/error-code.constant'
 import { envNumber } from '~/global/env'
 import { Pagination } from '~/helper/paginate/pagination'
@@ -24,12 +27,13 @@ import {
 import { CreateTicketDto } from './dto/create-ticket.dto'
 import { ApproveTicketDto, RejectTicketDto } from './dto/decision.dto'
 import { RetryTicketDto } from './dto/retry.dto'
-import { TicketQueryDto } from './dto/ticket-query.dto'
+import { TicketFilterDto, TicketQueryDto } from './dto/ticket-query.dto'
 import { UpdateTicketDto } from './dto/update-ticket.dto'
 import { VersionDto } from './dto/version.dto'
 import { RES_TICKET_CONFIG, ResTicketConfig } from './resource-ticket.config'
 import { TicketActorService } from './services/ticket-actor.service'
 import { SubmitResult, TicketCommandService } from './services/ticket-command.service'
+import { ExportLogView, TicketExportService } from './services/ticket-export.service'
 import { TicketQueryService } from './services/ticket-query.service'
 import { TicketDetailView, TicketView } from './services/ticket-views'
 import { WorkerStatusService } from './services/worker-status.service'
@@ -66,6 +70,7 @@ export class TicketController {
     private readonly actors: TicketActorService,
     private readonly queries: TicketQueryService,
     private readonly commands: TicketCommandService,
+    private readonly exports: TicketExportService,
     private readonly workerStatus: WorkerStatusService,
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
   ) {}
@@ -114,6 +119,28 @@ export class TicketController {
   @Perm(permissions.TRACK)
   async track(@AuthUser() user: IAuthUser, @Query() dto: TicketQueryDto): Promise<Pagination<TicketView>> {
     return this.queries.listTrack(await this.actors.resolve(user), dto)
+  }
+
+  @Get('export')
+  @Bypass()
+  @ApiOperation({ summary: '导出 CSV：与追踪列表同范围、同筛选；超过上限返回 2009（JSON）' })
+  @Perm(permissions.EXPORT)
+  async export(
+    @AuthUser() user: IAuthUser,
+    @Query() dto: TicketFilterDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<string> {
+    const file = await this.exports.export(await this.actors.resolve(user), dto)
+    reply.header('Content-Type', 'text/csv; charset=utf-8')
+    reply.header('Content-Disposition', `attachment; filename="${file.filename}"`)
+    return file.content
+  }
+
+  @Get('export-logs')
+  @ApiOperation({ summary: '导出日志（仅全部范围：审计员、管理员）' })
+  @Perm(permissions.EXPORT)
+  async exportLogs(@AuthUser() user: IAuthUser, @Query() dto: PagerDto): Promise<Pagination<ExportLogView>> {
+    return this.exports.listLogs(await this.actors.resolve(user), dto)
   }
 
   @Get(':id')
