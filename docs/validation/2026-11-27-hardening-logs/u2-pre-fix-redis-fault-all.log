@@ -1,0 +1,51 @@
+[devenv] 若本脚本被强杀（kill -9），请运行 scripts/devenv.sh redis-fault-test reset 手动复位
+[devenv] == Redis 故障注入：stop ==
+[redis-fault] /meta 报告执行器在线（在线数 1）
+[redis-fault] 对账候选：工单 57（执行轮次 31）已同意，job 已删除，等待对账器在故障期间补投
+[redis-fault] 准备完成：待审批工单 56
+[devenv] 已注入故障：stop
+[redis-fault][obs] 故障期间审批工单 56：HTTP 500，code 500（Reached the max retries per request limit (which is 20). Refer to "maxRetriesPerRequest" option for details.），耗时 8003ms（单次观测）
+[redis-fault][obs] 故障期间 /meta：HTTP 500，code 500（Reached the max retries per request limit (which is 20). Refer to "maxRetriesPerRequest" option for details.），耗时 7971ms（单次观测）
+[redis-fault][obs] 执行轮次行锁采样 60 次（间隔 500ms，共 30000ms）：观察到 1 个持锁事务，各自已持续的最长时间 23571ms（单次观测）
+[devenv] [obs] 故障持续 44331ms 后已复位（单次观测）
+[redis-fault][obs] 故障期间的审批未生效，恢复后再次审批：HTTP 201，code 200（单次观测）
+[redis-fault][obs] 工单 56：恢复后 16544ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 工单 57：恢复后 16562ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault] 全部 2 张工单已开通，各自模拟云实例为 1
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-27T13:31:18.924455247Z；worker 重启 0 次、启动于 2026-11-27T13:35:33.797231602Z；
+[devenv] Redis 故障注入 stop 通过
+[devenv] == Redis 故障注入：pause ==
+[redis-fault] /meta 报告执行器在线（在线数 1）
+[redis-fault] 对账候选：工单 59（执行轮次 33）已同意，job 已删除，等待对账器在故障期间补投
+[redis-fault] 准备完成：待审批工单 58
+[devenv] 已注入故障：pause
+[redis-fault][obs] 故障期间审批工单 58：客户端 15000ms 超时中止，耗时 15016ms（单次观测）
+[redis-fault][obs] 故障期间 /meta：客户端 15000ms 超时中止，耗时 15002ms（单次观测）
+[redis-fault][obs] 执行轮次行锁采样 60 次（间隔 500ms，共 30000ms）：观察到 1 个持锁事务，各自已持续的最长时间 23913ms（单次观测）
+[devenv] [obs] 故障持续 50132ms 后已复位（单次观测）
+[redis-fault][obs] 故障期间的审批已生效（恢复后 49ms 内观察到 PROVISIONED）（单次观测）
+[redis-fault][obs] 工单 58：恢复后 64ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 工单 59：恢复后 83ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault] 全部 2 张工单已开通，各自模拟云实例为 1
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-27T13:31:18.924455247Z；worker 重启 0 次、启动于 2026-11-27T13:35:33.797231602Z；
+[devenv] Redis 故障注入 pause 通过
+[devenv] == Redis 故障注入：acl ==
+[redis-fault] /meta 报告执行器在线（在线数 1）
+[redis-fault] 待重试工单 61 已开通失败（第 1 轮）
+[redis-fault] 准备完成：待审批工单 60
+[devenv] 已注入故障：acl
+[redis-fault][obs] 故障期间审批工单 60：HTTP 201，code 200（success），耗时 208ms（单次观测）
+[redis-fault][obs] 故障期间 /meta：HTTP 200，code 200（success），耗时 140ms，执行器 {"online":true,"workers":1,"lastSeenAt":"2026-11-27T20:17:12.857Z"}（单次观测）
+[redis-fault] 工单 60 审批成功、入队失败（ENQUEUE_FAILED），队列中无对应 job
+[redis-fault][obs] 故障期间重试工单 61：HTTP 201，code 200（success），耗时 104ms（单次观测）
+[redis-fault] 工单 61 重试成功、入队失败（ENQUEUE_FAILED）
+[devenv] ACL 已复位：default 用户规则与注入前逐字一致
+[devenv] [obs] 故障持续 4683ms 后已复位（单次观测）
+[redis-fault][obs] 故障期间的审批已生效（恢复后 61ms 内观察到 PROVISIONING）（单次观测）
+[redis-fault][obs] 工单 60：恢复后 26085ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ENQUEUE_FAILED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 工单 61：恢复后 26119ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_FAILED > RETRY_SCHEDULED > ATTEMPT_STARTED > ATTEMPT_FAILED > RETRY_SCHEDULED > ATTEMPT_STARTED > ATTEMPT_FAILED > EXECUTION_FAILED > RETRY_REQUESTED > EXECUTION_QUEUED > ENQUEUE_FAILED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault] 全部 2 张工单已开通，各自模拟云实例为 1
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-27T13:31:18.924455247Z；worker 重启 0 次、启动于 2026-11-27T13:35:33.797231602Z；
+[devenv] Redis 故障注入 acl 通过
+[devenv] redis-fault-test all 全部通过
+[redis-fault] 模拟云模式已复位为 success，开通队列未处于暂停
