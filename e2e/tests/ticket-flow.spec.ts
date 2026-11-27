@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { type Browser, expect, type Page, test } from '@playwright/test'
+import { type Browser, expect, type Locator, type Page, test } from '@playwright/test'
 
 import { Api, setMockMode, submitTicket } from '../support/api'
 import { parseCsvRows } from '../support/csv'
@@ -186,7 +186,6 @@ test('表单重复快速点击“提交”只生成 1 张工单', async ({ brows
 })
 
 test('页面元数据加载失败：追踪页显示错误态与“重试”，我的申请页显示“重新加载”；接口恢复后点击即恢复', async ({ browser }) => {
-  const META_URL = /\/res\/tickets\/meta(\?|$)/
   const page = await signedIn(browser, 'a_mgr')
   await page.route(META_URL, route => route.fulfill({
     status: 503,
@@ -217,6 +216,128 @@ test('页面元数据加载失败：追踪页显示错误态与“重试”，�
   await expect(page.getByTestId('worker-status')).toBeVisible()
   await expect(page.getByTestId('meta-error')).toHaveCount(0)
   await screenshot(page, 'meta-02-track-recovered')
+})
+
+const META_URL = /\/res\/tickets\/meta(\?|$)/
+const META_503 = { status: 503, contentType: 'application/json', body: JSON.stringify({ code: 503, message: '服务暂不可用（E2E 注入）', data: null }) }
+
+/** 在 DOM 节点上打标记，之后读回：标记还在，说明这个节点没有被卸载后重建 */
+async function markNode(locator: Locator): Promise<void> {
+  await locator.evaluate((element) => {
+    (element as HTMLElement).dataset.e2eMark = 'kept'
+  })
+}
+
+async function expectNodeKept(locator: Locator): Promise<void> {
+  await expect(locator).toHaveAttribute('data-e2e-mark', 'kept')
+}
+
+test('页面元数据加载失败（计划 002 AE6）：追踪页重试期间保留入口，仍失败时焦点回到“重试”，恢复后焦点落到当前页签，播报区始终存在', async ({ browser }) => {
+  const page = await signedIn(browser, 'a_mgr')
+  await page.route(META_URL, route => route.fulfill(META_503))
+  await openPage(page, '/resource-ticket/track')
+  const retry = page.getByTestId('meta-retry')
+  const live = page.getByTestId('meta-live')
+  await expect(retry).toBeVisible()
+  // 首次自动加载失败不写播报，也不抢焦点
+  await expect(live).toHaveText('')
+  await expect(retry).not.toBeFocused()
+  await markNode(live)
+
+  // 重试中：响应被挂起，入口保留并带加载态
+  await page.unroute(META_URL)
+  let release!: () => void
+  const held = new Promise<void>(resolve => (release = resolve))
+  await page.route(META_URL, async (route) => {
+    await held
+    await route.fulfill(META_503)
+  })
+  await retry.focus()
+  await page.keyboard.press('Enter')
+  await expect(retry).toHaveClass(/ant-btn-loading/)
+  await expect(live).toHaveText('正在重新加载页面信息')
+  await expect(page.getByTestId('meta-error')).toBeVisible()
+  release()
+
+  // 仍失败：入口还在，焦点留在入口
+  await expect(live).toHaveText('页面信息重新加载失败')
+  await expect(retry).not.toHaveClass(/ant-btn-loading/)
+  await expect(retry).toBeFocused()
+  await expectNodeKept(live)
+
+  // 恢复：错误块卸载，焦点落到当前激活的页签
+  await page.unroute(META_URL)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.track-tabs')).toBeVisible()
+  await expect(page.getByTestId('meta-error')).toHaveCount(0)
+  await expect(page.locator('.track-tabs [role="tab"][aria-selected="true"]')).toBeFocused()
+  await expect(live).toHaveText('页面信息已加载')
+  await expectNodeKept(live)
+  await screenshot(page, 'meta-03-track-focus-on-active-tab')
+})
+
+test('页面元数据加载失败（计划 002 AE6）：我的申请页仍失败时焦点回到“重新加载”，恢复后焦点落到“新建申请”', async ({ browser }) => {
+  const page = await signedIn(browser, 'a_mgr')
+  await page.route(META_URL, route => route.fulfill(META_503))
+  await openPage(page, '/resource-ticket/my')
+  const reload = page.getByTestId('meta-reload')
+  const live = page.getByTestId('meta-live')
+  await expect(reload).toBeVisible()
+  await expect(live).toHaveText('')
+  await markNode(live)
+
+  await reload.focus()
+  await page.keyboard.press('Enter')
+  await expect(live).toHaveText('页面信息重新加载失败')
+  await expect(reload).toBeFocused()
+
+  await page.unroute(META_URL)
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('new-ticket')).toBeFocused()
+  await expect(reload).toHaveCount(0)
+  await expect(live).toHaveText('页面信息已加载')
+  await expectNodeKept(live)
+})
+
+test('页面元数据加载失败（计划 002 AE5）：审批页仍可审批，空态不误报“暂无待审批的申请”，恢复后焦点落到审批队列区域', async ({ browser }) => {
+  const APPROVALS_URL = /\/res\/tickets\/approvals(\?|$)/
+  const ticket = await submitTicket(aEmp1, `E2E 审批页元数据失败 ${Date.now()}`)
+  const page = await signedIn(browser, 'a_mgr')
+  await page.route(META_URL, route => route.fulfill(META_503))
+  await openListAndWait(page, '/resource-ticket/approval', APPROVALS_URL)
+  const reload = page.getByTestId('meta-reload')
+  const live = page.getByTestId('meta-live')
+
+  // 列表与审批操作不依赖元数据：入口可见，待审批的行与“同意”按钮都在
+  await expect(reload).toBeVisible()
+  await expect(ticketRow(page, ticket.id).getByRole('button', { name: buttonName('同意') })).toBeVisible()
+  await screenshot(page, 'meta-04-approval-meta-error')
+
+  // 空态文案：把列表接口替换为空结果后重新进入页面
+  const emptyPage = { items: [], meta: { totalItems: 0, itemCount: 0, itemsPerPage: 10, totalPages: 0, currentPage: 1 } }
+  await page.route(APPROVALS_URL, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'success', data: emptyPage }) }))
+  await page.reload()
+  await expect(page.locator('.ant-table-placeholder')).toContainText('无法确认审批范围，请重新加载')
+  await expect(page.locator('.ant-table-placeholder')).not.toContainText('暂无待审批的申请')
+  await page.unroute(APPROVALS_URL)
+
+  // 仍失败时点击：焦点回到入口
+  await expect(reload).toBeVisible()
+  await markNode(live)
+  await reload.focus()
+  await page.keyboard.press('Enter')
+  await expect(live).toHaveText('页面信息重新加载失败')
+  await expect(reload).toBeFocused()
+
+  // 恢复后点击：入口消失，焦点落到审批队列区域，空态回到主管的常规文案
+  await page.unroute(META_URL)
+  await page.keyboard.press('Enter')
+  await expect(reload).toHaveCount(0)
+  await expect(page.getByTestId('approval-table-region')).toBeFocused()
+  await expect(page.getByTestId('approval-table-region')).toHaveAttribute('aria-label', '审批队列')
+  await expect(live).toHaveText('页面信息已加载')
+  await expectNodeKept(live)
+  await expect(page.locator('.ant-table-placeholder')).toContainText('暂无待审批的申请')
 })
 
 test('详情页并发刷新：先发后到的旧响应不会覆盖操作后的新状态', async ({ browser }) => {

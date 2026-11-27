@@ -1,14 +1,16 @@
 <template>
-  <div>
+  <div ref="root">
+    <MetaLiveRegion :message="announcement" />
+    <!-- 用户触发的重试进行中仍保留错误块：入口不卸载，键盘焦点才不会丢 -->
     <a-result
-      v-if="!meta && metaError"
+      v-if="!meta && (metaError || retrying)"
       status="warning"
       title="页面信息加载失败"
       sub-title="未能获取数据范围与执行器状态，请检查网络或服务状态后重试。"
       data-testid="meta-error"
     >
       <template #extra>
-        <a-button type="primary" :loading="metaLoading" data-testid="meta-retry" @click="loadMeta">重试</a-button>
+        <a-button type="primary" :loading="metaLoading" data-testid="meta-retry" @click="retry">重试</a-button>
       </template>
     </a-result>
     <a-card v-else-if="!meta" :loading="true" :bordered="false" />
@@ -57,10 +59,12 @@
   import { message } from 'ant-design-vue';
   import { saveAs } from 'file-saver';
   import { pick } from 'lodash-es';
+  import MetaLiveRegion from '../components/MetaLiveRegion.vue';
   import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
   import { exportFailureMessage } from '../components/constants';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
   import { useTicketActions } from '../components/useTicketActions';
+  import { useMetaRecovery, within } from '../components/useMetaRecovery';
   import { useTicketMeta } from '../components/useTicketMeta';
   import type { LoadDataParams, TableColumn } from '@/components/core/dynamic-table';
   import {
@@ -84,6 +88,14 @@
   const [ExportLogTable, exportLogTableInstance] = useTable();
 
   const { meta, metaError, metaLoading, loadMeta } = useTicketMeta();
+
+  const root = ref<HTMLElement | null>(null);
+  // 恢复后焦点落到当前激活的页签（方向键可切换），回退到其内容面板；不聚焦整个 a-tabs，避免读屏读出整块内容
+  const { retrying, announcement, retry } = useMetaRecovery({
+    loadMeta,
+    retryEntry: within(root, '[data-testid="meta-retry"]'),
+    successTargets: [within(root, '.track-tabs [role="tab"][aria-selected="true"]'), within(root, '.track-tabs [role="tabpanel"]')],
+  });
   const activeTab = ref('tickets');
   const exporting = ref(false);
   /** 最近一次列表查询的筛选条件：导出与列表保持同一范围、同一筛选 */

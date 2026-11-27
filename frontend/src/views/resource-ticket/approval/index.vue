@@ -1,36 +1,63 @@
 <template>
-  <DynamicTable
-    row-key="id"
-    header-title="审批队列"
-    title-tooltip="本部门其他成员提交、等待审批的申请；同意后系统自动开通。"
-    :data-request="loadTableData"
-    :columns="columns"
-    :scroll="{ x: 1600 }"
-    :locale="{ emptyText }"
-  />
+  <div ref="root">
+    <MetaLiveRegion :message="announcement" />
+    <!-- 页面信息恢复后焦点落到这里；简短的 aria-label 让读屏只读出区域名而不是整张表 -->
+    <div tabindex="-1" aria-label="审批队列" data-testid="approval-table-region">
+      <DynamicTable
+        row-key="id"
+        header-title="审批队列"
+        title-tooltip="本部门其他成员提交、等待审批的申请；同意后系统自动开通。"
+        :data-request="loadTableData"
+        :columns="columns"
+        :scroll="{ x: 1600 }"
+        :locale="{ emptyText }"
+      >
+        <template #toolbar>
+          <a-tooltip
+            v-if="metaError || retrying"
+            title="未能确认当前账号的审批范围；列表与审批操作不受影响，重新加载后可确认"
+          >
+            <a-button :loading="metaLoading" data-testid="meta-reload" @click="retry">
+              <Icon icon="ant-design:reload-outlined" /> 重新加载
+            </a-button>
+          </a-tooltip>
+        </template>
+      </DynamicTable>
+    </div>
+  </div>
 </template>
 
 <script setup lang="tsx">
-  import { computed } from 'vue';
+  import { computed, ref, watch } from 'vue';
+  import { approvalEmptyText } from '../components/approval-empty-text';
+  import MetaLiveRegion from '../components/MetaLiveRegion.vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useMetaRecovery, within } from '../components/useMetaRecovery';
   import { useTicketActions } from '../components/useTicketActions';
   import { useTicketMeta } from '../components/useTicketMeta';
   import type { LoadDataParams } from '@/components/core/dynamic-table';
   import { ticketApprovals } from '@/api/resource-ticket';
+  import { Icon } from '@/components/basic/icon';
   import { useTable } from '@/components/core/dynamic-table';
 
   defineOptions({ name: 'ResourceTicketApproval' });
 
   const [DynamicTable, dynamicTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
-  // 元数据只影响空态文案；加载失败时回退为通用文案（请求封装已提示错误）
-  const { meta } = useTicketMeta();
+  // 列表与审批操作不依赖元数据，元数据只用来判断当前账号是否为部门主管，决定空态文案
+  const { meta, metaError, metaLoading, loadMeta } = useTicketMeta();
+
+  const root = ref<HTMLElement | null>(null);
+  const { retrying, announcement, retry } = useMetaRecovery({
+    loadMeta,
+    retryEntry: within(root, '[data-testid="meta-reload"]'),
+    successTargets: [within(root, '[data-testid="approval-table-region"]')],
+  });
 
   const actions = useTicketActions({ onChanged: () => dynamicTableInstance?.reload() });
 
-  /** 部门主管的数据范围为 DEPT；其他角色（例如管理员、审计员）没有审批待办 */
-  const emptyText = computed(() =>
-    meta.value && meta.value.scope !== 'DEPT' ? '仅部门主管有审批待办' : '暂无待审批的申请',
-  );
+  const emptyText = computed(() => approvalEmptyText(meta.value, metaError.value || retrying.value));
+  // DynamicTable 只在挂载时读取一次 locale，之后的变化要经表格实例的 setProps 传入，否则空态文案停在初始值
+  watch(emptyText, (text) => dynamicTableInstance?.setProps({ locale: { emptyText: text } }), { flush: 'post' });
 
   const loadTableData = (params: LoadDataParams) => ticketApprovals(params);
 

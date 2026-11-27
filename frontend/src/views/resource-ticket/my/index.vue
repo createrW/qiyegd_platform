@@ -1,39 +1,47 @@
 <template>
-  <DynamicTable
-    row-key="id"
-    header-title="我的申请"
-    title-tooltip="提交后由本部门主管审批，审批通过后系统自动开通（模拟云接口）。"
-    :data-request="loadTableData"
-    :columns="columns"
-    :scroll="{ x: 1600 }"
-    :locale="{ emptyText: '还没有申请，点击“新建申请”提交第一张工单' }"
-  >
-    <template #toolbar>
-      <a-tooltip v-if="metaError" title="获取提交资格失败，重新加载后才能新建申请">
-        <a-button :loading="metaLoading" data-testid="meta-reload" @click="loadMeta">
-          <Icon icon="ant-design:reload-outlined" /> 重新加载
-        </a-button>
-      </a-tooltip>
-      <a-tooltip v-else-if="submitDisabledReason" :title="submitDisabledReason">
-        <a-button type="primary" disabled data-testid="new-ticket">
-          <Icon icon="ant-design:plus-outlined" /> 新建申请
-        </a-button>
-      </a-tooltip>
-      <a-button
-        v-else-if="canSubmit"
-        type="primary"
-        data-testid="new-ticket"
-        @click="actions.openSubmit()"
+  <div ref="root">
+    <MetaLiveRegion :message="announcement" />
+    <!-- “新建申请”不可用时，页面信息恢复后的焦点回退到这里 -->
+    <div tabindex="-1" aria-label="我的申请" data-testid="my-table-region">
+      <DynamicTable
+        row-key="id"
+        header-title="我的申请"
+        title-tooltip="提交后由本部门主管审批，审批通过后系统自动开通（模拟云接口）。"
+        :data-request="loadTableData"
+        :columns="columns"
+        :scroll="{ x: 1600 }"
+        :locale="{ emptyText: '还没有申请，点击“新建申请”提交第一张工单' }"
       >
-        <Icon icon="ant-design:plus-outlined" /> 新建申请
-      </a-button>
-    </template>
-  </DynamicTable>
+        <template #toolbar>
+          <a-tooltip v-if="metaError || retrying" title="获取提交资格失败，重新加载后才能新建申请">
+            <a-button :loading="metaLoading" data-testid="meta-reload" @click="retry">
+              <Icon icon="ant-design:reload-outlined" /> 重新加载
+            </a-button>
+          </a-tooltip>
+          <a-tooltip v-else-if="submitDisabledReason" :title="submitDisabledReason">
+            <a-button type="primary" disabled data-testid="new-ticket">
+              <Icon icon="ant-design:plus-outlined" /> 新建申请
+            </a-button>
+          </a-tooltip>
+          <a-button
+            v-else-if="canSubmit"
+            type="primary"
+            data-testid="new-ticket"
+            @click="actions.openSubmit()"
+          >
+            <Icon icon="ant-design:plus-outlined" /> 新建申请
+          </a-button>
+        </template>
+      </DynamicTable>
+    </div>
+  </div>
 </template>
 
 <script setup lang="tsx">
-  import { computed } from 'vue';
+  import { computed, ref } from 'vue';
+  import MetaLiveRegion from '../components/MetaLiveRegion.vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useMetaRecovery, within } from '../components/useMetaRecovery';
   import { useTicketActions } from '../components/useTicketActions';
   import { useTicketMeta } from '../components/useTicketMeta';
   import type { LoadDataParams } from '@/components/core/dynamic-table';
@@ -46,6 +54,14 @@
 
   const [DynamicTable, dynamicTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
   const { meta, metaError, metaLoading, loadMeta } = useTicketMeta();
+
+  const root = ref<HTMLElement | null>(null);
+  // 恢复后焦点落到“新建申请”；当前账号不能提交（按钮禁用或不显示）时回退到表格区域
+  const { retrying, announcement, retry } = useMetaRecovery({
+    loadMeta,
+    retryEntry: within(root, '[data-testid="meta-reload"]'),
+    successTargets: [within(root, '[data-testid="new-ticket"]'), within(root, '[data-testid="my-table-region"]')],
+  });
 
   const actions = useTicketActions({ onChanged: () => dynamicTableInstance?.reload() });
 
