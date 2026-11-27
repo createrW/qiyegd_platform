@@ -3,7 +3,6 @@ import {
   canManualRetry,
   INTERRUPTED_ATTEMPT_LIMIT,
   isFinalJobAttempt,
-  nextRetryAt,
   remainingAutoAttempts,
 } from './retry-policy'
 
@@ -22,12 +21,6 @@ describe('自动重试判定', () => {
     expect(backoffDelayMs(1, 3000)).toBe(3000)
     expect(backoffDelayMs(2, 3000)).toBe(9000)
     expect(backoffDelayMs(3, 3000)).toBe(21000)
-  })
-
-  it('下次重试时间随失败次数递增', () => {
-    const now = new Date('2026-11-27T10:00:00.000Z')
-    expect(nextRetryAt(now, 1, 3000).toISOString()).toBe('2026-11-27T10:00:03.000Z')
-    expect(nextRetryAt(now, 2, 3000).toISOString()).toBe('2026-11-27T10:00:09.000Z')
   })
 
   it('剩余自动尝试次数不为负数', () => {

@@ -103,6 +103,33 @@ describe('开通执行服务（U9）', () => {
   const outcomes = (ticketId: number) => mockOutcomes(conn, `ticket-${ticketId}`)
 
   /** 与模块内执行服务共享数据库与事件服务、但使用不同 provider 或 worker 标识的执行服务 */
+  /** next_retry_at 距数据库当前时间还有多少毫秒 */
+  async function retryRemainingInDb(executionId: number): Promise<number> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>(
+      'SELECT TIMESTAMPDIFF(MICROSECOND, NOW(3), next_retry_at) / 1000 AS ms FROM res_ticket_execution WHERE id = ?',
+      [executionId],
+    )
+    return Number(rows[0].ms)
+  }
+
+  /**
+   * 断言 next_retry_at 等于“数据库当前时间 + 退避延迟”：刚写入后，它距数据库 NOW(3) 的剩余时间略小于延迟，容差覆盖用例自身耗时。
+   * 不拿 updated_at 作基准：TypeORM 以不带精度的 CURRENT_TIMESTAMP 更新该列，小数秒被截断。
+   */
+  async function expectRetryScheduledByDbClock(executionId: number, delayMs: number): Promise<void> {
+    const remaining = await retryRemainingInDb(executionId)
+    expect(remaining).toBeGreaterThan(delayMs - 1000)
+    expect(remaining).toBeLessThanOrEqual(delayMs)
+  }
+
+  async function retryScheduledDetails(ticketId: number): Promise<{ nextRetryAt: string, delayMs: number }[]> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>(
+      'SELECT detail FROM res_ticket_event WHERE ticket_id = ? AND event_type = ? ORDER BY id',
+      [ticketId, TicketEventType.RETRY_SCHEDULED],
+    )
+    return rows.map(row => row.detail)
+  }
+
   function executorWith(provider: CloudProvider, workerId: string): ProvisionExecutorService {
     return new ProvisionExecutorService(em, events, provider, cfg, workerId)
   }
@@ -165,19 +192,17 @@ describe('开通执行服务（U9）', () => {
     const first = await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
     expect(first).toMatchObject({ code: ProviderErrorCode.UNAVAILABLE, final: false })
     let execution = await executionRow(executionId)
-    let [latest] = (await attempts(executionId)).slice(-1)
     expect(execution).toMatchObject({ status: ExecutionStatus.RETRY_WAIT, failed_attempts: 1, lease_owner: null, last_error_code: ProviderErrorCode.UNAVAILABLE })
-    // 指数退避：round((2^1 − 1) × 3000) = 3000ms
-    expect(execution.next_retry_at.getTime() - latest.finished_at.getTime()).toBe(3000)
+    // 指数退避：round((2^1 − 1) × 3000) = 3000ms；重试时间按数据库时间写入（计划 002 KTD2）
+    await expectRetryScheduledByDbClock(executionId, 3000)
     expect((await ticketRow(ticketId)).status).toBe(TicketStatus.PROVISIONING)
 
     const second = await failureOf(executor.execute({ executionId, attemptsMade: 1, attempts: 3 }))
     expect(second.final).toBe(false)
-    execution = await executionRow(executionId);
-    [latest] = (await attempts(executionId)).slice(-1)
+    execution = await executionRow(executionId)
     expect(execution).toMatchObject({ status: ExecutionStatus.RETRY_WAIT, failed_attempts: 2 })
     // round((2^2 − 1) × 3000) = 9000ms
-    expect(execution.next_retry_at.getTime() - latest.finished_at.getTime()).toBe(9000)
+    await expectRetryScheduledByDbClock(executionId, 9000)
 
     const third = await failureOf(executor.execute({ executionId, attemptsMade: 2, attempts: 3 }))
     expect(third.final).toBe(true)
@@ -204,6 +229,34 @@ describe('开通执行服务（U9）', () => {
       TicketEventType.EXECUTION_FAILED,
     ])
     expect(await outcomes(ticketId)).toEqual(['FAILED', 'FAILED', 'FAILED'])
+  })
+
+  it('covers 计划 002 AE2：应用时钟比数据库快 10 分钟时，next_retry_at 仍按数据库时间写入；重试事件的时间与列值一致、delayMs 取退避计算值', async () => {
+    await setMockMode(conn, 'fail')
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    // 隔离环境里应用与数据库同机、时钟几乎一致，不人为制造偏移就区分不出写入用的是哪个时钟。只伪造 Date，定时器保持真实
+    jest.useFakeTimers({
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    })
+    jest.setSystemTime(Date.now() + 10 * 60_000)
+    let firstRetryAt: Date
+    try {
+      await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+      await expectRetryScheduledByDbClock(executionId, 3000)
+      firstRetryAt = (await executionRow(executionId)).next_retry_at
+
+      await failureOf(executor.execute({ executionId, attemptsMade: 1, attempts: 3 }))
+      await expectRetryScheduledByDbClock(executionId, 9000)
+    }
+    finally {
+      jest.useRealTimers()
+    }
+
+    const secondRetryAt: Date = (await executionRow(executionId)).next_retry_at
+    expect(await retryScheduledDetails(ticketId)).toEqual([
+      { nextAttemptNo: 2, nextRetryAt: firstRetryAt.toISOString(), delayMs: 3000 },
+      { nextAttemptNo: 3, nextRetryAt: secondRetryAt.toISOString(), delayMs: 9000 },
+    ])
   })
 
   it('失败尝试写结果时释放租约：失败后立即再次处理同一轮次能马上抢占成功', async () => {

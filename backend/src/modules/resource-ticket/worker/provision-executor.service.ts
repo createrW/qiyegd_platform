@@ -5,7 +5,7 @@ import { InjectEntityManager } from '@nestjs/typeorm'
 import { EntityManager } from 'typeorm'
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
 
-import { isFinalJobAttempt, nextRetryAt } from '../domain/retry-policy'
+import { backoffDelayMs, isFinalJobAttempt } from '../domain/retry-policy'
 import { ACTIVE_EXECUTION_STATUSES, CLAIMABLE_EXECUTION_STATUSES } from '../domain/ticket-state-machine'
 import { ActorType, AttemptStatus, ExecutionStatus, TicketEventType, TicketStatus } from '../domain/ticket-status'
 import { TicketAttemptEntity } from '../entities/ticket-attempt.entity'
@@ -266,14 +266,15 @@ export class ProvisionExecutorService {
   private async recordFailure(claim: Claim, failure: ProviderError, final: boolean, input: ExecuteJobInput, durationMs: number): Promise<boolean> {
     const now = new Date()
     const message = truncateMessage(failure.message)
-    const retryAt = final ? null : nextRetryAt(now, input.attemptsMade + 1, this.config.backoffMs)
+    const delayMs = final ? null : backoffDelayMs(input.attemptsMade + 1, this.config.backoffMs)
     return this.writeResult(claim, async (manager) => {
       await this.releaseExecution(manager, claim, {
         status: final ? ExecutionStatus.FAILED : ExecutionStatus.RETRY_WAIT,
         failedAttempts: () => 'failed_attempts + 1',
         lastErrorCode: failure.code,
         lastErrorMessage: message,
-        nextRetryAt: retryAt,
+        // 下次重试时间按数据库时间写入，与对账器比较时使用的 NOW(3) 同一时钟，不受应用与数据库时钟偏差影响（计划 002 KTD2）
+        nextRetryAt: delayMs === null ? null : () => `DATE_ADD(NOW(3), INTERVAL ${Math.trunc(delayMs) * 1000} MICROSECOND)`,
         finishedAt: final ? now : null,
       })
       await this.finishAttempt(manager, claim, {
@@ -319,6 +320,8 @@ export class ProvisionExecutorService {
 
       // 仍在开通中，但把最近一次失败原因同步到工单，便于列表与详情定位
       await this.updateTicket(manager, claim, { lastErrorCode: failure.code, lastErrorMessage: message })
+      // 事件里的重试时间回读刚写入的列值，保证与对账器看到的一致；delayMs 直接取退避计算值，不用应用时钟去推导
+      const scheduled = await manager.findOneOrFail(TicketExecutionEntity, { where: { id: claim.executionId }, select: { id: true, nextRetryAt: true } })
       await this.events.append(manager, {
         ticketId: claim.ticketId,
         eventType: TicketEventType.RETRY_SCHEDULED,
@@ -327,8 +330,8 @@ export class ProvisionExecutorService {
         attemptId: claim.attemptId,
         detail: {
           nextAttemptNo: claim.attemptNo + 1,
-          nextRetryAt: retryAt.toISOString(),
-          delayMs: retryAt.getTime() - now.getTime(),
+          nextRetryAt: scheduled.nextRetryAt?.toISOString() ?? null,
+          delayMs,
         },
       })
     })

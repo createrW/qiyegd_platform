@@ -18,10 +18,6 @@ export function backoffDelayMs(attemptsMadeAfterFailure: number, baseDelayMs: nu
   return Math.round((2 ** attemptsMadeAfterFailure - 1) * baseDelayMs)
 }
 
-export function nextRetryAt(now: Date, attemptsMadeAfterFailure: number, baseDelayMs: number): Date {
-  return new Date(now.getTime() + backoffDelayMs(attemptsMadeAfterFailure, baseDelayMs))
-}
-
 /** 每轮上限减去本轮已失败的尝试数（中断不计入，与 bull 口径一致） */
 export function remainingAutoAttempts(maxAttempts: number, failedAttempts: number): number {
   return Math.max(0, maxAttempts - failedAttempts)
