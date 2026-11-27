@@ -1,0 +1,92 @@
+# 企业资源申请与工单中台 —— 本地隔离运行环境
+#
+# 运行在专用 colima profile `qiyegd` 中（独立 VM + 独立 Docker daemon，只挂载本项目目录），
+# 不切换宿主机全局 docker context，所有命令显式指定：
+#   DOCKER_CONTEXT=colima-qiyegd docker compose <subcommand>
+# 端口只绑定 127.0.0.1；账号口令仅用于本机开发，任何共享环境都必须替换。
+name: qiyegd
+
+x-dev-image: &dev-image
+  build:
+    context: ./devenv
+  image: qiyegd/devenv:node22.22.2-pnpm10.34.9
+
+x-workspace-volumes: &workspace-volumes
+  - ./:/workspace
+  # node_modules 放在命名卷：Linux 二进制不落到宿主机目录，也不和宿主机 Node 混用
+  - be_node_modules:/workspace/backend/node_modules
+  - fe_node_modules:/workspace/frontend/node_modules
+  - fe_pkg_components_nm:/workspace/frontend/packages/components/node_modules
+  - fe_pkg_http2_proxy_nm:/workspace/frontend/packages/vite-plugin-http2-proxy/node_modules
+  - fe_pkg_msw_nm:/workspace/frontend/packages/vite-plugin-msw/node_modules
+  - fe_pkg_tinymce_nm:/workspace/frontend/packages/vite-plugin-tinymce-resource/node_modules
+  - pnpm_store:/pnpm-store
+  # spec-first CLI 的开发者档案只存在于环境内，不写宿主机 ~/.spec-first
+  - spec_first_home:/root/.spec-first
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    command:
+      - mysqld
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${QY_DB_PASSWORD:-qiyegd_dev_root}
+      MYSQL_DATABASE: ${QY_DB_DATABASE:-qiyegd}
+      TZ: Asia/Shanghai
+    ports:
+      - '127.0.0.1:13307:3306'
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4.12-alpine
+    # AOF 持久化：队列任务落在 Redis，Redis 自身重启也不丢任务
+    command: ['redis-server', '--appendonly', 'yes', '--requirepass', '${QY_REDIS_PASSWORD:-qiyegd_dev_redis}']
+    ports:
+      - '127.0.0.1:16379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "${QY_REDIS_PASSWORD:-qiyegd_dev_redis}" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # 工具箱：依赖安装、构建、测试、迁移、spec-first CLI 都在这里执行
+  dev:
+    <<: *dev-image
+    init: true
+    working_dir: /workspace
+    volumes: *workspace-volumes
+    environment:
+      TZ: Asia/Shanghai
+      QY_DB_HOST: mysql
+      QY_DB_PORT: '3306'
+      QY_DB_PASSWORD: ${QY_DB_PASSWORD:-qiyegd_dev_root}
+      QY_REDIS_HOST: redis
+      QY_REDIS_PORT: '6379'
+      QY_REDIS_PASSWORD: ${QY_REDIS_PASSWORD:-qiyegd_dev_redis}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+  redis_data:
+  pnpm_store:
+  spec_first_home:
+  be_node_modules:
+  fe_node_modules:
+  fe_pkg_components_nm:
+  fe_pkg_http2_proxy_nm:
+  fe_pkg_msw_nm:
+  fe_pkg_tinymce_nm:
