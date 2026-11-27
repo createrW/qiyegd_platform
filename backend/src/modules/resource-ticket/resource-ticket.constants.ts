@@ -1,0 +1,37 @@
+/**
+ * 资源工单常量：开通队列契约（KTD6，接口契约“开通队列 job”）与 Redis 键。
+ */
+
+/** bull 队列名；与上游 system:sys-task 队列完全独立 */
+export const PROVISION_QUEUE = 'res-provision'
+
+/** 默认 Redis 前缀；可用 RES_QUEUE_PREFIX 覆盖（集成测试使用独立前缀） */
+export const DEFAULT_PROVISION_QUEUE_PREFIX = 'res:provision'
+
+/** job 名必须作为 queue.add 的第一个参数，处理器按名订阅 */
+export const PROVISION_JOB = 'provision'
+
+export interface ProvisionJobData {
+  executionId: number
+}
+
+/**
+ * jobId 使用非纯数字、无冒号的稳定串（上游 task.util.ts 注释：纯数字会与 bull 自增 id 撞 key，
+ * 冒号会被 repeat key 拆段）。同一执行轮次重复投递时 bull 返回原 job（addJob-6.lua 已核实）。
+ */
+export function provisionJobId(executionId: number): string {
+  return `exec-${executionId}`
+}
+
+/** 历史 job 保留数量：排障以数据库中的执行尝试为准，bull 只保留近期记录 */
+export const PROVISION_JOB_KEEP = { removeOnComplete: 200, removeOnFail: 500 } as const
+
+/** 调用开通接口的幂等键：按工单而非轮次，保证一张工单至多一台实例（KTD10） */
+export function provisionIdempotencyKey(ticketId: number): string {
+  return `ticket-${ticketId}`
+}
+
+/** worker 在线心跳：带过期时间的在线键 + 保留 24 小时的最近心跳时间（U9） */
+export const WORKER_HEARTBEAT_KEY_PREFIX = 'res:worker:heartbeat:'
+export const WORKER_LAST_SEEN_KEY = 'res:worker:last-seen'
+export const WORKER_LAST_SEEN_TTL_SECONDS = 24 * 60 * 60
