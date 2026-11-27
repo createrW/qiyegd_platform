@@ -2,33 +2,33 @@
 > nest-admin@2.0.0 test:acceptance /workspace/backend
 > jest --config test/jest-acceptance.json --runInBand
 
-PASS test/acceptance/cross-dept.acc-spec.ts (15.195 s)
-  验收：跨部门越权与审计员只读（AE1 / AE12）
-    ✓ covers AE1：A 主管对 B 部门工单的 8 个入口全部拒绝或不含，B 工单无变化；同样请求由 B 主管发出则成功 (13510 ms)
-    ✓ covers AE12：审计员的写操作全部被拒且状态不变，导出成功并留下导出日志 (32 ms)
+PASS test/acceptance/failure-retry.acc-spec.ts (52.942 s)
+  验收：失败定位、重试与上限（AE6 / AE7）
+    ✓ covers AE6：第 1 轮 3 次尝试均失败且原因可见；切换 success 后申请人重试，第 2 轮成功，时间线展示两轮 (13417 ms)
+    ✓ covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006 (37458 ms)
 
 PASS test/acceptance/idempotency.acc-spec.ts
   验收：幂等与并发（AE2 / AE3 / AE4 / AE11）
-    ✓ covers AE2：同一幂等键并发 20 次提交只生成 1 张工单与 1 条提交事件；同键不同内容返回 2007 (88 ms)
-    ✓ covers AE3：并发 10 次同意夹杂 2 次驳回只有 1 次生效，审批 1 条、执行轮次与 job 至多 1 个，最终只开通 1 台 (1070 ms)
-    ✓ covers AE4：主管携带过期版本同意返回 2003，携带最新版本才能同意 (1073 ms)
-    ✓ covers AE11：主管同意本人提交的工单返回 2005，工单保持待审批 (34 ms)
+    ✓ covers AE2：同一幂等键并发 20 次提交只生成 1 张工单与 1 条提交事件；同键不同内容返回 2007 (131 ms)
+    ✓ covers AE3：并发 10 次同意夹杂 2 次驳回只有 1 次生效，审批 1 条、执行轮次与 job 至多 1 个，最终只开通 1 台 (74 ms)
+    ✓ covers AE4：主管携带过期版本同意返回 2003，携带最新版本才能同意 (1058 ms)
+    ✓ covers AE11：主管同意本人提交的工单返回 2005，工单保持待审批 (19 ms)
 
-PASS test/acceptance/failure-retry.acc-spec.ts (50.287 s)
-  验收：失败定位、重试与上限（AE6 / AE7）
-    ✓ covers AE6：第 1 轮 3 次尝试均失败且原因可见；切换 success 后申请人重试，第 2 轮成功，时间线展示两轮 (13320 ms)
-    ✓ covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006 (36838 ms)
-
-PASS test/acceptance/duplicate-delivery.acc-spec.ts
-  验收：重复消息（AE5）
-    ✓ covers AE5：重复投递（同 jobId 与不同 jobId）不新增尝试、不新增实例、工单不变 (1556 ms)
+PASS test/acceptance/cross-dept.acc-spec.ts (13.612 s)
+  验收：跨部门越权与审计员只读（AE1 / AE12）
+    ✓ covers AE1：A 主管对 B 部门工单的 8 个入口全部拒绝或不含，B 工单无变化；同样请求由 B 主管发出则成功 (13389 ms)
+    ✓ covers AE12：审计员的写操作全部被拒且状态不变，导出成功并留下导出日志 (44 ms)
 
 PASS test/acceptance/full-flow.acc-spec.ts
   验收：全链路（AE13）
-    ✓ 员工提交 → 主管在审批队列看到并同意 → worker 开通 → 员工看到实例信息，审计员可追踪 (1069 ms)
+    ✓ 员工提交 → 主管在审批队列看到并同意 → worker 开通 → 员工看到实例信息，审计员可追踪 (1070 ms)
+
+PASS test/acceptance/duplicate-delivery.acc-spec.ts
+  验收：重复消息（AE5）
+    ✓ covers AE5：重复投递（同 jobId 与不同 jobId）不新增尝试、不新增实例、工单不变 (1566 ms)
 
 Test Suites: 5 passed, 5 total
 Tests:       10 passed, 10 total
 Snapshots:   0 total
-Time:        71.014 s
+Time:        70.914 s, estimated 354 s
 Ran all test suites.

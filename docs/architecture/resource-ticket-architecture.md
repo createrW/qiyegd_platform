@@ -248,14 +248,14 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 
 | 区域 | 内容 | 行数 |
 | --- | --- | --- |
-| `backend/src/modules/resource-ticket/` | 领域规则（状态机、范围、动作资格、重试判定、CSV、载荷哈希）、实体、DTO、命令/查询/导出/事件服务、开通队列、worker 执行服务、处理器、对账器、心跳、控制器 | 47 个文件，+3613 |
+| `backend/src/modules/resource-ticket/` | 领域规则（状态机、范围、动作资格、重试判定、CSV、载荷哈希）、实体、DTO、命令/查询/导出/事件服务、开通队列、worker 执行服务、处理器、对账器、心跳、控制器 | 47 个文件，+3636 |
 | `backend/src/modules/mock-cloud/` | 模拟云接口（幂等、四种模式、令牌守卫、请求日志） | 9 个文件，+381 |
 | `backend/src/worker.ts`、`worker.module.ts`、`migrations/*` | worker 入口与根模块、建表与种子迁移 | 与上游扩展合计 7 个文件，+221 |
 | `backend/scripts/` | 演示账号种子、演示工单脚本 | +224 |
-| `backend/test/` | 集成测试、API 验收、崩溃恢复阶段脚本、测试辅助 | 24 个文件，+3257 |
+| `backend/test/` | 集成测试、API 验收、崩溃恢复阶段脚本、测试辅助 | 24 个文件，+3331 |
 | `frontend/src/api/resource-ticket/`、`frontend/src/views/resource-ticket/`、`frontend/tests/` | 类型化 API、四个页面与共享组件、单元测试 | 18 个文件，+2197 |
 | `e2e/` | Playwright 配置、辅助与用例 | 9 个文件，+631（不含锁文件） |
-| `devenv/`、`docker-compose.yml`、`scripts/devenv.sh`、`.gitignore` | 隔离运行环境与编排 | 6 个文件，+614 |
+| `devenv/`、`docker-compose.yml`、`scripts/devenv.sh`、`.gitignore` | 隔离运行环境与编排 | 6 个文件，+615 |
 | `docs/` | 计划、架构说明、测试报告、验证证据 | — |
 | `.claude/`、`CLAUDE.md`、`CHANGELOG.md` | spec-first v1.16.0 运行时（工具链生成，非业务代码） | — |
 

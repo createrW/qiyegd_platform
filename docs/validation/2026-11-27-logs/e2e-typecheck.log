@@ -1,13 +1,13 @@
+ Container qiyegd-mysql-1 Running 
  Container qiyegd-redis-1 Running 
  Container qiyegd-api-1 Running 
  Container qiyegd-web-1 Running 
- Container qiyegd-mysql-1 Running 
- Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Waiting 
- Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-redis-1 Waiting 
  Container qiyegd-redis-1 Healthy 
- Container qiyegd-e2e-run-d689e61a9c83 Creating 
- Container qiyegd-e2e-run-d689e61a9c83 Created 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-e2e-run-c18a966a749a Creating 
+ Container qiyegd-e2e-run-c18a966a749a Created 
 npm notice
 npm notice New major version of npm available! 11.20.0 -> 12.2.3
 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3

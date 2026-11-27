@@ -1,18 +1,15 @@
 
  RUN  v5.0.5 /workspace/frontend
 
- ✓ tests/resource-ticket.test.ts (9 tests) 8ms
- ✓ tests/route-location.test.ts (5 tests) 5ms
+ ✓ tests/resource-ticket.test.ts (9 tests) 7ms
+ ✓ tests/route-location.test.ts (5 tests) 8ms
+ ✓ tests/resource-ticket-meta.test.ts (2 tests) 12ms
+ ✓ tests/confirm-modal-ok.test.ts (2 tests) 2ms
 stderr | tests/field-path.test.ts
 [intlify] Legacy API mode has been deprecated in v11. Use Composition API mode instead.
 About how to use the Composition API mode, see https://vue-i18n.intlify.dev/guide/advanced/composition.html
 
- ✓ tests/resource-ticket-meta.test.ts (2 tests) 7ms
- ✓ tests/field-path.test.ts (6 tests) 5ms
- ✓ tests/confirm-modal-ok.test.ts (2 tests) 2ms
-Browserslist: browsers data (caniuse-lite) is 18 months old. Please run:
-  npx update-browserslist-db@latest
-  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+ ✓ tests/field-path.test.ts (6 tests) 4ms
 DOMException [NotSupportedError]: Failed to load script "http://localhost:3000/iconfont.js". JavaScript file loading is disabled.
     at #loadScript (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/nodes/html-script-element/HTMLScriptElement.js:549:31)
     at [connectedToDocument] (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/nodes/html-script-element/HTMLScriptElement.js:315:33)
@@ -31,69 +28,64 @@ About how to use the Composition API mode, see https://vue-i18n.intlify.dev/guid
 stderr | tests/table-action-icons.test.ts > table action icons > keeps both action icons after an async edit click settles
 [Vue warn]: injection "Symbol(route location)" not found.
 
- ✓ tests/table-action-icons.test.ts (3 tests) 126ms
+ ✓ tests/table-action-icons.test.ts (3 tests) 101ms
 
  Test Files  6 passed (6)
       Tests  27 passed (27)
-   Start at  20:55:32
-   Duration  6.09s (transform 62%, import 29%, environment 7%, tests 2%)
+   Start at  21:26:03
+   Duration  3.02s (import 49%, transform 29%, environment 18%, tests 3%)
 
-DOMException [AbortError]: The operation was aborted.
-    at Fetch.onAsyncTaskManagerAbort (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/fetch/Fetch.js:546:23)
-    at Object.<anonymous> (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/fetch/Fetch.js:416:101)
-    at AsyncTaskManager.abortAll (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/async-task-manager/AsyncTaskManager.js:292:30)
-    at AsyncTaskManager.abort (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/async-task-manager/AsyncTaskManager.js:52:21)
-    at DetachedBrowserFrame.abort (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/browser/detached-browser/DetachedBrowserFrame.js:112:58)
-    at DetachedWindowAPI.abort (file:///workspace/frontend/node_modules/.pnpm/happy-dom@20.14.6/node_modules/happy-dom/lib/window/DetachedWindowAPI.js:51:35)
-    at teardownWindow (file:///workspace/frontend/node_modules/.pnpm/vitest@5.0.5_@types+node@22.20.5_@vitest+browser-preview@5.0.5_@vitest+ui@5.0.5_vitest@_5ba419a5c2f775cacacf5e198e4f5875/node_modules/vitest/dist/chunks/index.CK-t0WMg.js:1179:22)
-    at Object.teardown (file:///workspace/frontend/node_modules/.pnpm/vitest@5.0.5_@types+node@22.20.5_@vitest+browser-preview@5.0.5_@vitest+ui@5.0.5_vitest@_5ba419a5c2f775cacacf5e198e4f5875/node_modules/vitest/dist/chunks/index.CK-t0WMg.js:1241:10)
-    at file:///workspace/frontend/node_modules/.pnpm/vitest@5.0.5_@types+node@22.20.5_@vitest+browser-preview@5.0.5_@vitest+ui@5.0.5_vitest@_5ba419a5c2f775cacacf5e198e4f5875/node_modules/vitest/dist/chunks/base.CzXt2BO_.js:187:65
-    at Traces.$ (file:///workspace/frontend/node_modules/.pnpm/vitest@5.0.5_@types+node@22.20.5_@vitest+browser-preview@5.0.5_@vitest+ui@5.0.5_vitest@_5ba419a5c2f775cacacf5e198e4f5875/node_modules/vitest/dist/traces.js:143:27)
-[@admin-pkg/vite-plugin-tinymce-resource]:  Error: EEXIST: file already exists, mkdir '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide'
-    at async mkdir (node:internal/fs/promises:858:10)
-    at async mkDirAndCopy (node:internal/fs/cp/cp:317:3) {
-  errno: -17,
-  code: 'EEXIST',
-  syscall: 'mkdir',
-  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide'
+[@admin-pkg/vite-plugin-tinymce-resource]:  Error: ENOENT: no such file or directory, unlink '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide/content.inline.js'
+    at async unlink (node:internal/fs/promises:1065:10)
+    at async mayCopyFile (node:internal/fs/cp/cp:246:5)
+    at async copyDir (node:internal/fs/cp/cp:329:19) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'unlink',
+  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide/content.inline.js'
 }
-[@admin-pkg/vite-plugin-tinymce-resource]:  Error: EEXIST: file already exists, mkdir '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide'
-    at async mkdir (node:internal/fs/promises:858:10)
-    at async mkDirAndCopy (node:internal/fs/cp/cp:317:3) {
-  errno: -17,
-  code: 'EEXIST',
-  syscall: 'mkdir',
-  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide'
+[@admin-pkg/vite-plugin-tinymce-resource]:  Error: ENOENT: no such file or directory, unlink '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark/content.inline.js'
+    at async unlink (node:internal/fs/promises:1065:10)
+    at async mayCopyFile (node:internal/fs/cp/cp:246:5)
+    at async copyDir (node:internal/fs/cp/cp:329:19) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'unlink',
+  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark/content.inline.js'
 }
-[@admin-pkg/vite-plugin-tinymce-resource]:  Error: EEXIST: file already exists, mkdir '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark'
-    at async mkdir (node:internal/fs/promises:858:10)
-    at async mkDirAndCopy (node:internal/fs/cp/cp:317:3) {
-  errno: -17,
-  code: 'EEXIST',
-  syscall: 'mkdir',
-  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark'
+[@admin-pkg/vite-plugin-tinymce-resource]:  Error: ENOENT: no such file or directory, unlink '/workspace/frontend/dist/tinymce-resource/skins/content/default/content.min.css'
+    at async unlink (node:internal/fs/promises:1065:10)
+    at async mayCopyFile (node:internal/fs/cp/cp:246:5)
+    at async copyDir (node:internal/fs/cp/cp:329:19) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'unlink',
+  path: '/workspace/frontend/dist/tinymce-resource/skins/content/default/content.min.css'
 }
-[@admin-pkg/vite-plugin-tinymce-resource]:  Error: EEXIST: file already exists, mkdir '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark'
-    at async mkdir (node:internal/fs/promises:858:10)
-    at async mkDirAndCopy (node:internal/fs/cp/cp:317:3) {
-  errno: -17,
-  code: 'EEXIST',
-  syscall: 'mkdir',
-  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark'
+[@admin-pkg/vite-plugin-tinymce-resource]:  Error: ENOENT: no such file or directory, unlink '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide/content.inline.js'
+    at async unlink (node:internal/fs/promises:1065:10)
+    at async mayCopyFile (node:internal/fs/cp/cp:246:5)
+    at async copyDir (node:internal/fs/cp/cp:329:19) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'unlink',
+  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide/content.inline.js'
 }
-[@admin-pkg/vite-plugin-tinymce-resource]:  Error: EEXIST: file already exists, mkdir '/workspace/frontend/dist/tinymce-resource/skins/content/default'
-    at async mkdir (node:internal/fs/promises:858:10)
-    at async mkDirAndCopy (node:internal/fs/cp/cp:317:3) {
-  errno: -17,
-  code: 'EEXIST',
-  syscall: 'mkdir',
-  path: '/workspace/frontend/dist/tinymce-resource/skins/content/default'
+[@admin-pkg/vite-plugin-tinymce-resource]:  Error: ENOENT: no such file or directory, unlink '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark/content.inline.js'
+    at async unlink (node:internal/fs/promises:1065:10)
+    at async mayCopyFile (node:internal/fs/cp/cp:246:5)
+    at async copyDir (node:internal/fs/cp/cp:329:19) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'unlink',
+  path: '/workspace/frontend/dist/tinymce-resource/skins/ui/oxide-dark/content.inline.js'
 }
-[@admin-pkg/vite-plugin-tinymce-resource]:  Error: EEXIST: file already exists, mkdir '/workspace/frontend/dist/tinymce-resource/skins/content/default'
-    at async mkdir (node:internal/fs/promises:858:10)
-    at async mkDirAndCopy (node:internal/fs/cp/cp:317:3) {
-  errno: -17,
-  code: 'EEXIST',
-  syscall: 'mkdir',
-  path: '/workspace/frontend/dist/tinymce-resource/skins/content/default'
+[@admin-pkg/vite-plugin-tinymce-resource]:  Error: ENOENT: no such file or directory, unlink '/workspace/frontend/dist/tinymce-resource/skins/content/default/content.min.css'
+    at async unlink (node:internal/fs/promises:1065:10)
+    at async mayCopyFile (node:internal/fs/cp/cp:246:5)
+    at async copyDir (node:internal/fs/cp/cp:329:19) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'unlink',
+  path: '/workspace/frontend/dist/tinymce-resource/skins/content/default/content.min.css'
 }

@@ -1,81 +1,70 @@
+ Container qiyegd-mysql-1 Running 
  Container qiyegd-redis-1 Running 
  Container qiyegd-api-1 Running 
  Container qiyegd-worker-1 Running 
- Container qiyegd-mysql-1 Running 
- Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Waiting 
  Container qiyegd-redis-1 Waiting 
  Container qiyegd-redis-1 Healthy 
- Container qiyegd-mysql-1 Healthy 
- Container qiyegd-mysql-1 Healthy 
  Container qiyegd-redis-1 Healthy 
-[recovery] /meta 报告执行器在线（在线数 1，最近心跳 2026-11-27T12:53:29.708Z）
- Container qiyegd-api-1 Running 
- Container qiyegd-web-1 Running 
- Container qiyegd-mysql-1 Running 
- Container qiyegd-redis-1 Running 
- Container qiyegd-mysql-1 Waiting 
- Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Healthy 
- Container qiyegd-redis-1 Healthy 
- Container qiyegd-mysql-1 Running 
+ Container qiyegd-mysql-1 Healthy 
+[recovery] /meta 报告执行器在线（在线数 1，最近心跳 2026-11-27T13:24:15.541Z）
  Container qiyegd-redis-1 Running 
  Container qiyegd-api-1 Running 
  Container qiyegd-web-1 Running 
- Volume qiyegd_e2e_node_modules Creating 
- Volume qiyegd_e2e_node_modules Creating 
- Volume qiyegd_e2e_node_modules Created 
- Volume qiyegd_e2e_node_modules Created 
+ Container qiyegd-mysql-1 Running 
  Container qiyegd-mysql-1 Waiting 
  Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Healthy 
  Container qiyegd-redis-1 Healthy 
- Container qiyegd-e2e-run-a38785b80f39 Creating 
- Container qiyegd-e2e-run-a38785b80f39 Created 
-
-added 15 packages in 1s
-npm notice
-npm notice New major version of npm available! 11.20.0 -> 12.2.3
-npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
-npm notice To update run: npm install -g npm@12.2.3
-npm notice
+ Container qiyegd-redis-1 Running 
+ Container qiyegd-api-1 Running 
+ Container qiyegd-web-1 Running 
+ Container qiyegd-mysql-1 Running 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-e2e-run-8f72d3d7377b Creating 
+ Container qiyegd-e2e-run-8f72d3d7377b Created 
 [devenv] 后台启动浏览器观察用例（日志：e2e/observer/observer.log）
 [devenv] 观察用例已登录，开始 AE8
 [devenv] == AE8 worker 崩溃恢复 ==
-[recovery] 工单 35 第 1 次尝试执行中（执行者 e59ab35b1ab1:7:5f2161），mock 处于 timeout 模式
+[recovery] 工单 35 第 1 次尝试执行中（执行者 e59ab35b1ab1:7:06f67e），mock 处于 timeout 模式
 TICKET_ID=35
 [devenv] worker 已被 kill -9（退出码 137），自动重启已关闭
 [devenv] 保持停止 35 秒（心跳过期 15 秒 + 两个徽标刷新周期 + 余量）
-[recovery] /meta 报告执行器离线（在线数 0，最近心跳 2026-11-27T12:53:39.717Z）
- Container qiyegd-redis-1 Waiting 
+[recovery] /meta 报告执行器离线（在线数 0，最近心跳 2026-11-27T13:24:20.550Z）
  Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Healthy 
  Container qiyegd-redis-1 Healthy 
  Container qiyegd-worker-1 Starting 
  Container qiyegd-worker-1 Started 
-[devenv] worker 已启动：2026-11-27T12:54:18.249212271Z
-[recovery] /meta 报告执行器在线（在线数 1，最近心跳 2026-11-27T12:54:18.961Z）
+[devenv] worker 已启动：2026-11-27T13:25:01.730749483Z
+[recovery] /meta 报告执行器在线（在线数 1，最近心跳 2026-11-27T13:25:02.793Z）
 [recovery] 尝试记录：#1 INTERRUPTED WORKER_INTERRUPTED | #2 SUCCEEDED
 [recovery] 模拟云：实例 1 台，请求结果 TIMEOUT_CREATED > EXISTING
 [recovery] 事件：SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_INTERRUPTED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED
-[recovery] 实测恢复耗时（worker 容器启动 → 观察到已开通，轮询间隔 500ms）：5931ms
- Container qiyegd-web-1 Running 
+[recovery] 实测恢复耗时（worker 容器启动 → 观察到已开通，轮询间隔 500ms）：6316ms
  Container qiyegd-mysql-1 Running 
  Container qiyegd-redis-1 Running 
  Container qiyegd-api-1 Running 
- Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-web-1 Running 
  Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Waiting 
  Container qiyegd-redis-1 Healthy 
  Container qiyegd-mysql-1 Healthy 
- Container qiyegd-e2e-run-2cbcdc78b285 Creating 
- Container qiyegd-e2e-run-2cbcdc78b285 Created 
+ Container qiyegd-e2e-run-5bf62d5dff67 Creating 
+ Container qiyegd-e2e-run-5bf62d5dff67 Created 
 
 Running 1 test using 1 worker
 
-  ✓  1 [chromium] › tests/worker-restart.spec.ts:21:1 › AE8（在线状态）：崩溃恢复期间详情页徽标先离线后在线，刷新后与接口一致，工单最终“已开通” (48.2s)
+  ✓  1 [chromium] › tests/worker-restart.spec.ts:21:1 › AE8（在线状态）：崩溃恢复期间详情页徽标先离线后在线，刷新后与接口一致，工单最终“已开通” (47.5s)
 
-  1 passed (49.4s)
+  1 passed (48.4s)
 npm notice
 npm notice New major version of npm available! 11.20.0 -> 12.2.3
 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
@@ -84,17 +73,17 @@ npm notice
 [devenv] 浏览器观察用例通过
 [devenv] == AE9 投递丢失 ==
 [devenv] worker 已被 kill -9（退出码 137），自动重启已关闭
-[recovery] 工单 36（执行轮次 16）的 bull 任务已删除，模拟投递丢失
+[recovery] 工单 36（执行轮次 15）的 bull 任务已删除，模拟投递丢失
 TICKET_ID=36
 [devenv] 等待 25 秒（超过对账最小年龄 20 秒）
  Container qiyegd-redis-1 Waiting 
  Container qiyegd-mysql-1 Waiting 
- Container qiyegd-redis-1 Healthy 
  Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-redis-1 Healthy 
  Container qiyegd-worker-1 Starting 
  Container qiyegd-worker-1 Started 
-[devenv] worker 已启动：2026-11-27T12:54:52.107004209Z
+[devenv] worker 已启动：2026-11-27T13:25:35.794180118Z
 [recovery] 补投事件：{"roundNo":1,"executionStatus":"QUEUED","previousJobState":"missing","remainingAttempts":3}
 [recovery] 事件：SUBMITTED > APPROVED > EXECUTION_QUEUED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED
-[recovery] verify 阶段开始（worker 已启动）后 7ms 内观察到已开通
+[recovery] verify 阶段开始（worker 已启动）后 537ms 内观察到已开通
 [devenv] crash-test 全部通过

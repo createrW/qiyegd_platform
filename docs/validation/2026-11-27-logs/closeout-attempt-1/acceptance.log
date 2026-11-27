@@ -1,0 +1,122 @@
+
+> nest-admin@2.0.0 test:acceptance /workspace/backend
+> jest --config test/jest-acceptance.json --runInBand
+
+FAIL test/acceptance/failure-retry.acc-spec.ts (200.787 s)
+  验收：失败定位、重试与上限（AE6 / AE7）
+    ✕ covers AE6：第 1 轮 3 次尝试均失败且原因可见；切换 success 后申请人重试，第 2 轮成功，时间线展示两轮 (64631 ms)
+    ✕ covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006 (134036 ms)
+
+  ● 验收：失败定位、重试与上限（AE6 / AE7） › covers AE6：第 1 轮 3 次尝试均失败且原因可见；切换 success 后申请人重试，第 2 轮成功，时间线展示两轮
+
+    等待工单 1 超时（30000ms），最后状态：PROVISIONING
+
+      122 |     await sleep(intervalMs)
+      123 |   }
+    > 124 |   throw new Error(`等待工单 ${id} 超时（${timeoutMs}ms），最后状态：${last?.ticket?.status ?? '未知'}`)
+          |         ^
+      125 | }
+      126 |
+      127 | /** 解析导出的 CSV（全部单元格带引号、CRLF、首行表头），返回数据行 */
+
+      at waitForTicket (test/support/api-client.ts:124:9)
+      at Object.<anonymous> (test/acceptance/failure-retry.acc-spec.ts:62:18)
+
+  ● 验收：失败定位、重试与上限（AE6 / AE7） › covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006
+
+    等待工单 2 超时（45000ms），最后状态：PROVISIONING
+
+      122 |     await sleep(intervalMs)
+      123 |   }
+    > 124 |   throw new Error(`等待工单 ${id} 超时（${timeoutMs}ms），最后状态：${last?.ticket?.status ?? '未知'}`)
+          |         ^
+      125 | }
+      126 |
+      127 | /** 解析导出的 CSV（全部单元格带引号、CRLF、首行表头），返回数据行 */
+
+      at waitForTicket (test/support/api-client.ts:124:9)
+      at Object.<anonymous> (test/acceptance/failure-retry.acc-spec.ts:84:18)
+
+FAIL test/acceptance/cross-dept.acc-spec.ts (40.45 s)
+  验收：跨部门越权与审计员只读（AE1 / AE12）
+    ✕ covers AE1：A 主管对 B 部门工单的 8 个入口全部拒绝或不含，B 工单无变化；同样请求由 B 主管发出则成功 (40048 ms)
+    ✓ covers AE12：审计员的写操作全部被拒且状态不变，导出成功并留下导出日志 (130 ms)
+
+  ● 验收：跨部门越权与审计员只读（AE1 / AE12） › covers AE1：A 主管对 B 部门工单的 8 个入口全部拒绝或不含，B 工单无变化；同样请求由 B 主管发出则成功
+
+    等待工单 5 超时（40000ms），最后状态：PROVISIONING
+
+      122 |     await sleep(intervalMs)
+      123 |   }
+    > 124 |   throw new Error(`等待工单 ${id} 超时（${timeoutMs}ms），最后状态：${last?.ticket?.status ?? '未知'}`)
+          |         ^
+      125 | }
+      126 |
+      127 | /** 解析导出的 CSV（全部单元格带引号、CRLF、首行表头），返回数据行 */
+
+      at waitForTicket (test/support/api-client.ts:124:9)
+      at Object.<anonymous> (test/acceptance/cross-dept.acc-spec.ts:48:21)
+
+FAIL test/acceptance/idempotency.acc-spec.ts (52.972 s)
+  验收：幂等与并发（AE2 / AE3 / AE4 / AE11）
+    ✓ covers AE2：同一幂等键并发 20 次提交只生成 1 张工单与 1 条提交事件；同键不同内容返回 2007 (163 ms)
+    ✓ covers AE3：并发 10 次同意夹杂 2 次驳回只有 1 次生效，审批 1 条、执行轮次与 job 至多 1 个，最终只开通 1 台 (21768 ms)
+    ✕ covers AE4：主管携带过期版本同意返回 2003，携带最新版本才能同意 (30707 ms)
+    ✓ covers AE11：主管同意本人提交的工单返回 2005，工单保持待审批 (42 ms)
+
+  ● 验收：幂等与并发（AE2 / AE3 / AE4 / AE11） › covers AE4：主管携带过期版本同意返回 2003，携带最新版本才能同意
+
+    等待工单 29 超时（30000ms），最后状态：PROVISIONING
+
+      122 |     await sleep(intervalMs)
+      123 |   }
+    > 124 |   throw new Error(`等待工单 ${id} 超时（${timeoutMs}ms），最后状态：${last?.ticket?.status ?? '未知'}`)
+          |         ^
+      125 | }
+      126 |
+      127 | /** 解析导出的 CSV（全部单元格带引号、CRLF、首行表头），返回数据行 */
+
+      at waitForTicket (test/support/api-client.ts:124:9)
+      at Object.<anonymous> (test/acceptance/idempotency.acc-spec.ts:85:5)
+
+PASS test/acceptance/duplicate-delivery.acc-spec.ts (30.411 s)
+  验收：重复消息（AE5）
+    ✓ covers AE5：重复投递（同 jobId 与不同 jobId）不新增尝试、不新增实例、工单不变 (30286 ms)
+
+FAIL test/acceptance/full-flow.acc-spec.ts (28.948 s)
+  验收：全链路（AE13）
+    ✕ 员工提交 → 主管在审批队列看到并同意 → worker 开通 → 员工看到实例信息，审计员可追踪 (28749 ms)
+
+  ● 验收：全链路（AE13） › 员工提交 → 主管在审批队列看到并同意 → worker 开通 → 员工看到实例信息，审计员可追踪
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 1
+
+      Array [
+        "SUBMITTED",
+        "APPROVED",
+        "EXECUTION_QUEUED",
+    +   "EXECUTION_REQUEUED",
+        "ATTEMPT_STARTED",
+        "ATTEMPT_SUCCEEDED",
+        "PROVISIONED",
+      ]
+
+      56 |     expect(detail.executions[0]).toMatchObject({ roundNo: 1, status: 'SUCCEEDED', failedAttempts: 0 })
+      57 |     expect(detail.executions[0].attempts.map((attempt: any) => attempt.status)).toEqual(['SUCCEEDED'])
+    > 58 |     expect(detail.events.map((event: any) => event.eventType)).toEqual([
+         |                                                                ^
+      59 |       'SUBMITTED',
+      60 |       'APPROVED',
+      61 |       'EXECUTION_QUEUED',
+
+      at Object.<anonymous> (test/acceptance/full-flow.acc-spec.ts:58:64)
+
+Test Suites: 4 failed, 1 passed, 5 total
+Tests:       5 failed, 5 passed, 10 total
+Snapshots:   0 total
+Time:        353.723 s
+Ran all test suites.
+ ELIFECYCLE  Command failed with exit code 1.

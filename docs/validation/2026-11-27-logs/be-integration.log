@@ -2,18 +2,18 @@
 > nest-admin@2.0.0 test:integration /workspace/backend
 > nest build && jest --config test/jest-integration.json --runInBand
 
-PASS test/integration/ticket-scope.int-spec.ts
-PASS test/integration/provision-processor.int-spec.ts (7.818 s)
-PASS test/integration/provision-reconciler.int-spec.ts
-PASS test/integration/mock-cloud.int-spec.ts (7.066 s)
-PASS test/integration/ticket-export.int-spec.ts
-PASS test/integration/migrations.int-spec.ts
 PASS test/integration/provision-queue.int-spec.ts
-[Nest] 1744  - 11/27/2026, 8:50:52 PM   ERROR [TicketCommandService] 开通任务入队失败，等待对账补投：ticket=259 execution=53 connect ECONNREFUSED redis:6379
+PASS test/integration/provision-processor.int-spec.ts (7.358 s)
+PASS test/integration/mock-cloud.int-spec.ts (7.169 s)
+PASS test/integration/migrations.int-spec.ts
+[Nest] 5813  - 11/27/2026, 9:21:49 PM   ERROR [TicketCommandService] 开通任务入队失败，等待对账补投：ticket=566 execution=160 connect ECONNREFUSED redis:6379
 PASS test/integration/ticket-command.int-spec.ts
+PASS test/integration/provision-reconciler.int-spec.ts
+PASS test/integration/ticket-export.int-spec.ts
+PASS test/integration/ticket-scope.int-spec.ts
 
 Test Suites: 8 passed, 8 total
-Tests:       88 passed, 88 total
+Tests:       90 passed, 90 total
 Snapshots:   0 total
-Time:        20.44 s
+Time:        20.754 s
 Ran all test suites.
