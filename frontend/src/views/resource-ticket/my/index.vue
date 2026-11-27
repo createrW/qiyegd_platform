@@ -1,0 +1,71 @@
+<template>
+  <DynamicTable
+    row-key="id"
+    header-title="我的申请"
+    title-tooltip="提交后由本部门主管审批，审批通过后系统自动开通（模拟云接口）。"
+    :data-request="loadTableData"
+    :columns="columns"
+    :scroll="{ x: 1600 }"
+    :locale="{ emptyText: '还没有申请，点击“新建申请”提交第一张工单' }"
+  >
+    <template #toolbar>
+      <a-tooltip v-if="submitDisabledReason" :title="submitDisabledReason">
+        <a-button type="primary" disabled data-testid="new-ticket">
+          <Icon icon="ant-design:plus-outlined" /> 新建申请
+        </a-button>
+      </a-tooltip>
+      <a-button
+        v-else-if="canSubmit"
+        type="primary"
+        data-testid="new-ticket"
+        @click="actions.openSubmit()"
+      >
+        <Icon icon="ant-design:plus-outlined" /> 新建申请
+      </a-button>
+    </template>
+  </DynamicTable>
+</template>
+
+<script setup lang="tsx">
+  import { computed, onMounted, ref } from 'vue';
+  import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useTicketActions } from '../components/useTicketActions';
+  import type { LoadDataParams } from '@/components/core/dynamic-table';
+  import { ticketMeta, ticketMine, type TicketMeta } from '@/api/resource-ticket';
+  import { Icon } from '@/components/basic/icon';
+  import { useTable } from '@/components/core/dynamic-table';
+  import { hasPermission } from '@/permission';
+
+  defineOptions({ name: 'ResourceTicketMy' });
+
+  const [DynamicTable, dynamicTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
+  const meta = ref<TicketMeta>();
+
+  const actions = useTicketActions({ onChanged: () => dynamicTableInstance?.reload() });
+
+  onMounted(async () => {
+    meta.value = await ticketMeta();
+  });
+
+  /** 服务端判定可提交且具备按钮权限时才显示“新建申请” */
+  const canSubmit = computed(() => Boolean(meta.value?.canSubmit) && hasPermission('res:ticket:create'));
+
+  /** 无部门（2008）时显示禁用按钮与原因；审计员、管理员（2004）直接隐藏 */
+  const submitDisabledReason = computed(() => {
+    const reason = meta.value?.submitBlockedReason;
+    return meta.value && !meta.value.canSubmit && reason?.code === 2008 ? reason.message : '';
+  });
+
+  const loadTableData = (params: LoadDataParams) => ticketMine(params);
+
+  const columns: TicketColumn[] = [
+    ...ticketColumns({ onOpenDetail: actions.openDetail }),
+    {
+      title: '操作',
+      dataIndex: 'ACTION',
+      width: 280,
+      fixed: 'right',
+      actions: ({ record }) => actions.rowActions(record, 'mine'),
+    },
+  ];
+</script>

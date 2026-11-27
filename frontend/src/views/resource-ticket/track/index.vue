@@ -1,0 +1,168 @@
+<template>
+  <div>
+    <a-card v-if="!meta" :loading="true" :bordered="false" />
+    <a-tabs v-else v-model:active-key="activeTab" class="track-tabs" :animated="false">
+      <template #rightExtra>
+        <WorkerStatusBadge />
+      </template>
+      <a-tab-pane key="tickets" tab="工单">
+        <TicketTable
+          row-key="id"
+          :header-title="scopeTitle"
+          :data-request="loadTickets"
+          :columns="ticketTableColumns"
+          :scroll="{ x: 1800 }"
+          :locale="{ emptyText: '当前筛选条件下没有工单' }"
+        >
+          <template #toolbar>
+            <a-button
+              v-if="$auth('res:ticket:export')"
+              data-testid="export-csv"
+              :loading="exporting"
+              :disabled="exporting"
+              @click="exportCsv"
+            >
+              <Icon icon="ant-design:download-outlined" /> 导出 CSV
+            </a-button>
+          </template>
+        </TicketTable>
+      </a-tab-pane>
+      <a-tab-pane v-if="meta.scope === 'ALL'" key="exports" tab="导出记录">
+        <ExportLogTable
+          row-key="id"
+          header-title="导出记录"
+          :data-request="loadExportLogs"
+          :columns="exportLogColumns"
+          :search="false"
+          :locale="{ emptyText: '暂无导出记录' }"
+        />
+      </a-tab-pane>
+    </a-tabs>
+  </div>
+</template>
+
+<script setup lang="tsx">
+  import { computed, onMounted, ref } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { saveAs } from 'file-saver';
+  import { pick } from 'lodash-es';
+  import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
+  import { exportFailureMessage } from '../components/constants';
+  import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useTicketActions } from '../components/useTicketActions';
+  import type { LoadDataParams, TableColumn } from '@/components/core/dynamic-table';
+  import {
+    ticketExport,
+    ticketExportLogs,
+    ticketMeta,
+    ticketTrack,
+    type ExportLogView,
+    type TicketFilters,
+    type TicketMeta,
+  } from '@/api/resource-ticket';
+  import { Icon } from '@/components/basic/icon';
+  import { useTable } from '@/components/core/dynamic-table';
+  import { formatToDateTime } from '@/utils/dateUtil';
+
+  defineOptions({ name: 'ResourceTicketTrack' });
+
+  const SCOPE_TITLES = { SELF: '我的工单', DEPT: '本部门工单', ALL: '全部工单' } as const;
+  const SCOPE_LABELS: Record<string, string> = { SELF: '本人', DEPT: '本部门', ALL: '全部' };
+  const FILTER_KEYS = ['status', 'applicant', 'submittedFrom', 'submittedTo', 'deptId'] as const;
+
+  const [TicketTable, ticketTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
+  const [ExportLogTable, exportLogTableInstance] = useTable();
+
+  const meta = ref<TicketMeta>();
+  const activeTab = ref('tickets');
+  const exporting = ref(false);
+  /** 最近一次列表查询的筛选条件：导出与列表保持同一范围、同一筛选 */
+  const lastFilters = ref<TicketFilters>({});
+
+  const actions = useTicketActions({ onChanged: () => ticketTableInstance?.reload() });
+
+  onMounted(async () => {
+    meta.value = await ticketMeta();
+  });
+
+  const scopeTitle = computed(() => (meta.value ? SCOPE_TITLES[meta.value.scope] : '工单追踪'));
+
+  const loadTickets = (params: LoadDataParams) => {
+    lastFilters.value = pick(params, FILTER_KEYS) as TicketFilters;
+    return ticketTrack(params);
+  };
+
+  const loadExportLogs = (params: LoadDataParams) => ticketExportLogs(params);
+
+  const exportCsv = async () => {
+    if (exporting.value) return;
+    exporting.value = true;
+    try {
+      const outcome = await ticketExport(lastFilters.value);
+      if (outcome.kind === 'file') {
+        saveAs(outcome.blob, outcome.filename);
+        message.success('导出完成');
+        if (meta.value?.scope === 'ALL') exportLogTableInstance?.reload();
+      } else {
+        message.error(exportFailureMessage(outcome));
+      }
+    } finally {
+      exporting.value = false;
+    }
+  };
+
+  /** 部门筛选只对全部范围（审计员、管理员）显示；列定义在元数据加载后生成 */
+  const ticketTableColumns = computed<TicketColumn[]>(() => [
+    ...ticketColumns({
+      onOpenDetail: actions.openDetail,
+      showApplicant: meta.value?.scope !== 'SELF',
+      departments: meta.value?.scope === 'ALL' ? meta.value.departments : undefined,
+    }),
+    {
+      title: '操作',
+      dataIndex: 'ACTION',
+      width: 220,
+      fixed: 'right',
+      actions: ({ record }) => actions.rowActions(record, 'track'),
+    },
+  ]);
+
+  const describeFilters = (filters: Record<string, unknown> | null) => {
+    if (!filters) return '无';
+    return Object.entries(filters)
+      .map(([key, value]) => `${key}=${value}`)
+      .join('，');
+  };
+
+  const exportLogColumns: TableColumn<ExportLogView>[] = [
+    { title: '编号', dataIndex: 'id', width: 80 },
+    { title: '导出人', dataIndex: 'userName', width: 120 },
+    {
+      title: '数据范围',
+      dataIndex: 'scope',
+      width: 100,
+      customRender: ({ record }) => SCOPE_LABELS[record.scope] ?? record.scope,
+    },
+    {
+      title: '筛选条件',
+      dataIndex: 'filters',
+      ellipsis: true,
+      customRender: ({ record }) => describeFilters(record.filters),
+    },
+    { title: '行数', dataIndex: 'rowCount', width: 90 },
+    {
+      title: '导出时间',
+      dataIndex: 'createdAt',
+      width: 180,
+      customRender: ({ record }) => formatToDateTime(record.createdAt),
+    },
+  ];
+</script>
+
+<style scoped>
+  .track-tabs :deep(.ant-tabs-nav) {
+    margin-bottom: 8px;
+    padding: 0 12px;
+    background: var(--component-background, #fff);
+  }
+</style>

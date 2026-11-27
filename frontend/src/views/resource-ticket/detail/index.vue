@@ -1,0 +1,282 @@
+<template>
+  <div class="ticket-detail">
+    <a-result
+      v-if="notFound"
+      status="404"
+      title="工单不存在或无权访问"
+      sub-title="该工单可能不在你的数据范围内，或编号有误。"
+      data-testid="ticket-not-found"
+    >
+      <template #extra>
+        <a-button type="primary" @click="goBack">返回</a-button>
+      </template>
+    </a-result>
+
+    <template v-else>
+      <a-alert
+        v-if="pollPaused"
+        class="mb-3"
+        type="warning"
+        show-icon
+        message="自动刷新已暂停"
+        description="连续多次获取工单状态失败，已停止自动刷新。请检查网络或服务状态后手动刷新。"
+        data-testid="poll-paused"
+      >
+        <template #action>
+          <a-button size="small" type="primary" :loading="loading" @click="manualRefresh">手动刷新</a-button>
+        </template>
+      </a-alert>
+
+      <a-card :bordered="false" :loading="!detail && loading">
+        <template v-if="detail">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="text-lg font-semibold">工单 #{{ ticket!.id }}</span>
+              <TicketStatusTag :status="ticket!.status" data-testid="ticket-status" />
+              <span v-if="ticket!.currentRound" class="text-gray-500">第 {{ ticket!.currentRound }} / {{ ticket!.maxRounds }} 轮</span>
+              <WorkerStatusBadge :provisioning="ticket!.status === 'PROVISIONING'" />
+            </div>
+            <a-space wrap>
+              <a-button
+                v-for="action in detailActions"
+                :key="action"
+                :type="action === 'APPROVE' || action === 'RETRY' ? 'primary' : 'default'"
+                :danger="action === 'REJECT' || action === 'WITHDRAW'"
+                :disabled="actions.isPending(ticket!.id)"
+                :data-testid="`action-${action.toLowerCase()}`"
+                @click="actions.runAction(action, ticket!)"
+              >
+                {{ ACTION_LABELS[action] }}
+              </a-button>
+              <a-button :loading="loading" data-testid="refresh" @click="manualRefresh">
+                <Icon icon="ant-design:reload-outlined" /> 刷新
+              </a-button>
+            </a-space>
+          </div>
+          <div class="mt-1 text-xs text-gray-400">
+            {{ pollHint }}
+          </div>
+
+          <a-alert
+            v-if="ticket!.status === 'PROVISION_FAILED'"
+            class="mt-3"
+            type="error"
+            show-icon
+            :message="`开通失败：${ticket!.lastErrorCode ?? '未知错误'}`"
+            :description="failureDescription"
+            data-testid="failure-reason"
+          />
+          <a-alert
+            v-else-if="ticket!.status === 'PROVISIONING' && ticket!.lastErrorCode"
+            class="mt-3"
+            type="warning"
+            show-icon
+            :message="`上次尝试失败：${ticket!.lastErrorCode}`"
+            :description="`${ticket!.lastErrorMessage ?? ''}（系统将自动重试）`"
+          />
+        </template>
+      </a-card>
+
+      <template v-if="detail">
+        <a-row :gutter="[12, 12]" class="mt-3">
+          <a-col :xs="24" :xl="14">
+            <a-card title="申请信息" :bordered="false" size="small">
+              <a-descriptions :column="{ xs: 1, sm: 2 }" size="small">
+                <a-descriptions-item label="申请人">{{ ticket!.applicantName }}</a-descriptions-item>
+                <a-descriptions-item label="部门">{{ ticket!.applicantDeptName }}</a-descriptions-item>
+                <a-descriptions-item label="规格">{{ specLabel(ticket!.spec) }}</a-descriptions-item>
+                <a-descriptions-item label="镜像">{{ osImageLabel(ticket!.osImage) }}</a-descriptions-item>
+                <a-descriptions-item label="使用天数">{{ ticket!.durationDays }} 天</a-descriptions-item>
+                <a-descriptions-item label="提交时间">{{ formatTime(ticket!.submittedAt) }}</a-descriptions-item>
+                <a-descriptions-item label="用途说明" :span="2">
+                  <span class="whitespace-pre-wrap break-all">{{ ticket!.purpose }}</span>
+                </a-descriptions-item>
+              </a-descriptions>
+            </a-card>
+          </a-col>
+          <a-col :xs="24" :xl="10">
+            <a-card title="实例信息" :bordered="false" size="small" class="mb-3">
+              <a-descriptions v-if="ticket!.instanceId" :column="1" size="small">
+                <a-descriptions-item label="实例 ID">
+                  <span data-testid="instance-id">{{ ticket!.instanceId }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="内网 IP">{{ ticket!.instanceIp }}</a-descriptions-item>
+                <a-descriptions-item label="完成时间">{{ formatTime(ticket!.finishedAt) }}</a-descriptions-item>
+              </a-descriptions>
+              <a-empty v-else :image="simpleImage" description="尚未开通" />
+            </a-card>
+            <a-card title="审批记录" :bordered="false" size="small">
+              <a-descriptions v-if="detail.approval" :column="1" size="small">
+                <a-descriptions-item label="审批人">{{ detail.approval.approverName }}</a-descriptions-item>
+                <a-descriptions-item label="结论">
+                  <a-tag :color="detail.approval.decision === 'APPROVED' ? 'success' : 'error'" class="!mr-0">
+                    {{ detail.approval.decision === 'APPROVED' ? '同意' : '驳回' }}
+                  </a-tag>
+                </a-descriptions-item>
+                <a-descriptions-item label="意见">{{ detail.approval.comment || '无' }}</a-descriptions-item>
+                <a-descriptions-item label="时间">{{ formatTime(detail.approval.createdAt) }}</a-descriptions-item>
+              </a-descriptions>
+              <a-empty v-else :image="simpleImage" description="尚未审批" />
+            </a-card>
+          </a-col>
+        </a-row>
+
+        <a-card title="执行轮次与尝试" :bordered="false" size="small" class="mt-3">
+          <ExecutionRounds :executions="detail.executions" />
+        </a-card>
+
+        <a-card title="事件时间线" :bordered="false" size="small" class="mt-3">
+          <TicketTimeline :events="detail.events" />
+        </a-card>
+      </template>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { Empty } from 'ant-design-vue';
+  import { useRoute, useRouter } from 'vue-router';
+  import ExecutionRounds from '../components/ExecutionRounds.vue';
+  import TicketStatusTag from '../components/TicketStatusTag.vue';
+  import TicketTimeline from '../components/TicketTimeline.vue';
+  import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
+  import {
+    ACTION_LABELS,
+    osImageLabel,
+    POLL_ERROR_RETRY_LIMIT,
+    pollBackoffMs,
+    pollIntervalOf,
+    specLabel,
+    visibleActions,
+  } from '../components/constants';
+  import { ACTION_PERMS, useTicketActions } from '../components/useTicketActions';
+  import { ticketDetail, type TicketDetail } from '@/api/resource-ticket';
+  import { Icon } from '@/components/basic/icon';
+  import { hasPermission } from '@/permission';
+  import { formatToDateTime } from '@/utils/dateUtil';
+
+  defineOptions({ name: 'ResourceTicketDetail' });
+
+  const route = useRoute();
+  const router = useRouter();
+  const simpleImage = Empty.PRESENTED_IMAGE_SIMPLE;
+
+  const detail = ref<TicketDetail>();
+  const loading = ref(false);
+  const notFound = ref(false);
+  const pollPaused = ref(false);
+  const failures = ref(0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  const ticketId = computed(() => {
+    const raw = Array.isArray(route.query.id) ? route.query.id[0] : route.query.id;
+    const id = Number(raw);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  });
+
+  const ticket = computed(() => detail.value?.ticket);
+
+  const actions = useTicketActions({
+    onChanged: () => refresh(),
+    onNotFound: () => {
+      notFound.value = true;
+      stopPolling();
+    },
+  });
+
+  const detailActions = computed(() =>
+    ticket.value
+      ? visibleActions(ticket.value.allowedActions, 'detail').filter((action) =>
+          hasPermission(ACTION_PERMS[action]),
+        )
+      : [],
+  );
+
+  const pollHint = computed(() => {
+    if (!ticket.value) return '';
+    if (pollPaused.value) return '自动刷新已暂停';
+    const interval = pollIntervalOf(ticket.value);
+    return interval ? `每 ${interval / 1000} 秒自动刷新` : '工单已结束，不再自动刷新';
+  });
+
+  const failureDescription = computed(() => {
+    const current = ticket.value;
+    if (!current) return '';
+    const retryHint =
+      current.currentRound < current.maxRounds
+        ? `可点击“重试开通”发起第 ${current.currentRound + 1} 轮（最多 ${current.maxRounds} 轮）。`
+        : '已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。';
+    return `${current.lastErrorMessage ?? ''} ${retryHint}`.trim();
+  });
+
+  const formatTime = (value: string | null | undefined) => (value ? formatToDateTime(value) : '-');
+
+  function stopPolling() {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function schedule(delayMs: number | null) {
+    stopPolling();
+    if (disposed || delayMs === null || notFound.value || pollPaused.value) return;
+    timer = setTimeout(() => refresh(), delayMs);
+  }
+
+  /** 读取详情并按状态安排下一次轮询（KTD13）；瞬时错误退避重试 3 次后暂停 */
+  async function refresh() {
+    const id = ticketId.value;
+    if (id === null) {
+      notFound.value = true;
+      return;
+    }
+    stopPolling();
+    loading.value = true;
+    try {
+      const data = await ticketDetail(id);
+      if (disposed || id !== ticketId.value) return;
+      detail.value = data;
+      failures.value = 0;
+      pollPaused.value = false;
+      schedule(pollIntervalOf(data.ticket));
+    } catch (error: any) {
+      if (disposed) return;
+      if (Number(error?.code) === 2001) {
+        notFound.value = true;
+        return;
+      }
+      failures.value += 1;
+      if (failures.value >= POLL_ERROR_RETRY_LIMIT) pollPaused.value = true;
+      else schedule(pollBackoffMs(failures.value));
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  function manualRefresh() {
+    failures.value = 0;
+    pollPaused.value = false;
+    refresh();
+  }
+
+  function goBack() {
+    if (window.history.length > 1) router.back();
+    else router.push('/resource-ticket/my');
+  }
+
+  watch(
+    ticketId,
+    () => {
+      detail.value = undefined;
+      notFound.value = false;
+      manualRefresh();
+    },
+    { immediate: true },
+  );
+
+  onBeforeUnmount(() => {
+    disposed = true;
+    stopPolling();
+  });
+</script>
