@@ -53,3 +53,62 @@ export async function insertEvent(conn: mysql.Connection, ticketId: number, even
   )
   return result.insertId
 }
+
+export interface ExecutionFixture {
+  ticketId: number
+  roundNo?: number
+  status?: string
+  maxAttempts?: number
+  failedAttempts?: number
+  leaseOwner?: string | null
+  /** 租约到期时间相对数据库当前时间的偏移（毫秒）；null 表示无租约 */
+  leaseOffsetMs?: number | null
+}
+
+/** 写入执行轮次，并设为工单的当前轮次 */
+export async function insertExecution(conn: mysql.Connection, fixture: ExecutionFixture): Promise<number> {
+  const leaseOffsetMs = fixture.leaseOffsetMs ?? null
+  const [result] = await conn.query<mysql.ResultSetHeader>(
+    'INSERT INTO res_ticket_execution (ticket_id, round_no, `trigger`, triggered_by, triggered_by_name, status, max_attempts, failed_attempts, lease_owner, lease_until, queued_at) '
+    + 'VALUES (?, ?, \'APPROVAL\', ?, ?, ?, ?, ?, ?, IF(? IS NULL, NULL, DATE_ADD(NOW(3), INTERVAL ? MICROSECOND)), NOW(3))',
+    [
+      fixture.ticketId,
+      fixture.roundNo ?? 1,
+      USERS.aMgr.uid,
+      USERS.aMgr.name,
+      fixture.status ?? 'QUEUED',
+      fixture.maxAttempts ?? 3,
+      fixture.failedAttempts ?? 0,
+      fixture.leaseOwner ?? null,
+      leaseOffsetMs,
+      leaseOffsetMs === null ? 0 : leaseOffsetMs * 1000,
+    ],
+  )
+  const executionId = result.insertId
+  await conn.query('UPDATE res_ticket_execution SET job_id = ? WHERE id = ?', [`exec-${executionId}`, executionId])
+  await conn.query('UPDATE res_ticket SET current_execution_id = ? WHERE id = ?', [executionId, fixture.ticketId])
+  return executionId
+}
+
+/** 已审批、处于开通中的工单及其第 1 轮执行（QUEUED） */
+export async function insertProvisioningTicket(
+  conn: mysql.Connection,
+  applicant: TicketFixture['applicant'] = USERS.aEmp1,
+): Promise<{ ticketId: number, executionId: number }> {
+  const ticketId = await insertTicket(conn, { applicant, status: TicketStatus.PROVISIONING, currentRound: 1 })
+  const executionId = await insertExecution(conn, { ticketId })
+  return { ticketId, executionId }
+}
+
+/** 写入一条尝试记录（用于构造遗留的执行中尝试） */
+export async function insertAttempt(
+  conn: mysql.Connection,
+  fixture: { executionId: number, ticketId: number, attemptNo: number, status: string, workerId: string, roundNo?: number },
+): Promise<number> {
+  const [result] = await conn.query<mysql.ResultSetHeader>(
+    'INSERT INTO res_ticket_attempt (execution_id, ticket_id, round_no, attempt_no, status, worker_id, job_attempts_made, started_at) '
+    + 'VALUES (?, ?, ?, ?, ?, ?, 0, DATE_SUB(NOW(3), INTERVAL 10 SECOND))',
+    [fixture.executionId, fixture.ticketId, fixture.roundNo ?? 1, fixture.attemptNo, fixture.status, fixture.workerId],
+  )
+  return result.insertId
+}

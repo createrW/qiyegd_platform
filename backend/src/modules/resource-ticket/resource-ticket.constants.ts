@@ -35,3 +35,9 @@ export function provisionIdempotencyKey(ticketId: number): string {
 export const WORKER_HEARTBEAT_KEY_PREFIX = 'res:worker:heartbeat:'
 export const WORKER_LAST_SEEN_KEY = 'res:worker:last-seen'
 export const WORKER_LAST_SEEN_TTL_SECONDS = 24 * 60 * 60
+
+/** worker 进程标识（主机名:pid:启动随机串）的注入令牌；只用于尝试记录与心跳，不作为租约持有者 */
+export const WORKER_ID = Symbol('RES_WORKER_ID')
+
+/** 单个 worker 并行处理的开通 job 数 */
+export const PROVISION_CONCURRENCY = 4

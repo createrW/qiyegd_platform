@@ -1,12 +1,7 @@
 import { Inject, Module, OnModuleInit } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 
-import { ExportLogEntity } from './entities/export-log.entity'
-import { TicketApprovalEntity } from './entities/ticket-approval.entity'
-import { TicketAttemptEntity } from './entities/ticket-attempt.entity'
-import { TicketEventEntity } from './entities/ticket-event.entity'
-import { TicketExecutionEntity } from './entities/ticket-execution.entity'
-import { TicketEntity } from './entities/ticket.entity'
+import { RES_TICKET_ENTITIES } from './entities'
 import { ProvisionQueueModule } from './queue/provision-queue.module'
 import { assertTimingInvariants, RES_TICKET_CONFIG, ResTicketConfig } from './resource-ticket.config'
 import { TicketActorService } from './services/ticket-actor.service'
@@ -16,15 +11,6 @@ import { TicketExportService } from './services/ticket-export.service'
 import { TicketQueryService } from './services/ticket-query.service'
 import { WorkerStatusService } from './services/worker-status.service'
 import { TicketController } from './ticket.controller'
-
-export const RES_TICKET_ENTITIES = [
-  TicketEntity,
-  TicketApprovalEntity,
-  TicketExecutionEntity,
-  TicketAttemptEntity,
-  TicketEventEntity,
-  ExportLogEntity,
-]
 
 /** API 进程中的资源工单模块：只投递开通任务，不消费（KTD7） */
 @Module({

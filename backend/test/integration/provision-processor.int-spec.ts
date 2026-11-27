@@ -1,0 +1,399 @@
+/**
+ * U9：开通执行服务（真实 MySQL qiyegd_test + 测试进程内的真实模拟云 HTTP 服务）。
+ * 直接调用执行服务模拟 bull 的每次运行（attemptsMade 按 bull 语义传入）；bull 自身的重试与退避由 U7 测试覆盖。
+ */
+import { createServer, Server } from 'node:http'
+import { AddressInfo } from 'node:net'
+
+import { NestFastifyApplication } from '@nestjs/platform-fastify'
+import { TestingModule } from '@nestjs/testing'
+import mysql from 'mysql2/promise'
+import { EntityManager } from 'typeorm'
+
+import { AttemptStatus, ExecutionStatus, TicketEventType, TicketStatus } from '~/modules/resource-ticket/domain/ticket-status'
+import { RES_TICKET_CONFIG, ResTicketConfig } from '~/modules/resource-ticket/resource-ticket.config'
+import { WORKER_ID } from '~/modules/resource-ticket/resource-ticket.constants'
+import { TicketEventService } from '~/modules/resource-ticket/services/ticket-event.service'
+import {
+  CloudProvider,
+  CloudProviderClient,
+  ProviderErrorCode,
+  ProvisionedInstance,
+  ProvisionRequest,
+} from '~/modules/resource-ticket/worker/cloud-provider.client'
+import {
+  ExecuteOutcome,
+  INTERRUPTED_ERROR_CODE,
+  ProvisionAttemptError,
+  ProvisionExecutorService,
+} from '~/modules/resource-ticket/worker/provision-executor.service'
+
+import { MOCK_TOKEN, mockOutcomes, setMockMode, startMockCloud } from '../support/mock-cloud-server'
+import { createTicketTestingModule, testConfig } from '../support/test-app'
+import { openTestConnection, resetTicketTables } from '../support/test-db'
+import { insertAttempt, insertExecution, insertProvisioningTicket, insertTicket, USERS } from '../support/ticket-fixtures'
+
+const WORKER = 'test-host:101:aaaaaa'
+const JOB = { attemptsMade: 0, attempts: 3 }
+
+function deferred<T>() {
+  let resolve: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+/** 可控的 provider 替身：调用进入后挂起，直到测试放行 */
+class GatedProvider extends CloudProvider {
+  readonly entered = deferred<ProvisionRequest>()
+  private readonly result = deferred<ProvisionedInstance>()
+
+  async createInstance(request: ProvisionRequest): Promise<ProvisionedInstance> {
+    this.entered.resolve(request)
+    return this.result.promise
+  }
+
+  release(instance: ProvisionedInstance): void {
+    this.result.resolve(instance)
+  }
+}
+
+/** 断言执行服务以 ProvisionAttemptError 失败，返回该错误 */
+async function failureOf(run: Promise<unknown>): Promise<ProvisionAttemptError> {
+  const error = await run.then(() => null, caught => caught)
+  expect(error).toBeInstanceOf(ProvisionAttemptError)
+  return error as ProvisionAttemptError
+}
+
+describe('开通执行服务（U9）', () => {
+  let mockApp: NestFastifyApplication
+  let moduleRef: TestingModule
+  let conn: mysql.Connection
+  let cfg: ResTicketConfig
+  let executor: ProvisionExecutorService
+  let em: EntityManager
+  let events: TicketEventService
+
+  async function executionRow(id: number): Promise<mysql.RowDataPacket> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT * FROM res_ticket_execution WHERE id = ?', [id])
+    return rows[0]
+  }
+
+  async function ticketRow(id: number): Promise<mysql.RowDataPacket> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT * FROM res_ticket WHERE id = ?', [id])
+    return rows[0]
+  }
+
+  async function attempts(executionId: number): Promise<mysql.RowDataPacket[]> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT * FROM res_ticket_attempt WHERE execution_id = ? ORDER BY attempt_no', [executionId])
+    return rows
+  }
+
+  async function eventTypes(ticketId: number): Promise<string[]> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT event_type FROM res_ticket_event WHERE ticket_id = ? ORDER BY id', [ticketId])
+    return rows.map(row => row.event_type)
+  }
+
+  async function instanceRows(ticketId: number): Promise<mysql.RowDataPacket[]> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT * FROM mock_cloud_instance WHERE idempotency_key = ?', [`ticket-${ticketId}`])
+    return rows
+  }
+
+  const outcomes = (ticketId: number) => mockOutcomes(conn, `ticket-${ticketId}`)
+
+  /** 与模块内执行服务共享数据库与事件服务、但使用不同 provider 或 worker 标识的执行服务 */
+  function executorWith(provider: CloudProvider, workerId: string): ProvisionExecutorService {
+    return new ProvisionExecutorService(em, events, provider, cfg, workerId)
+  }
+
+  beforeAll(async () => {
+    conn = await openTestConnection()
+    mockApp = await startMockCloud()
+    const defaults = testConfig()
+    const mockCloud = { ...defaults.mockCloud, enabled: true, token: MOCK_TOKEN, baseUrl: await mockApp.getUrl() }
+    moduleRef = await createTicketTestingModule(
+      [
+        TicketEventService,
+        { provide: CloudProvider, useClass: CloudProviderClient },
+        { provide: WORKER_ID, useValue: WORKER },
+        ProvisionExecutorService,
+      ],
+      { config: { mockCloud } },
+    )
+    cfg = moduleRef.get(RES_TICKET_CONFIG)
+    executor = moduleRef.get(ProvisionExecutorService)
+    em = moduleRef.get(EntityManager)
+    events = moduleRef.get(TicketEventService)
+  })
+
+  beforeEach(async () => {
+    await resetTicketTables(conn)
+    await setMockMode(conn, 'success')
+  })
+
+  afterAll(async () => {
+    await setMockMode(conn, 'success')
+    await resetTicketTables(conn)
+    await moduleRef.close()
+    await mockApp.close()
+    await conn.end()
+  })
+
+  it('成功路径：1 次成功尝试，轮次成功并释放租约，工单已开通并写入实例 ID 与 IP，事件完整', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    const before = await ticketRow(ticketId)
+
+    expect(await executor.execute({ executionId, ...JOB })).toBe(ExecuteOutcome.SUCCEEDED)
+
+    const [attempt] = await attempts(executionId)
+    expect(attempt).toMatchObject({ attempt_no: 1, status: AttemptStatus.SUCCEEDED, worker_id: WORKER, job_attempts_made: 0 })
+    expect(attempt.provider_instance_id).toMatch(/^i-[0-9a-f]{16}$/)
+    expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.SUCCEEDED, lease_owner: null, lease_until: null, failed_attempts: 0 })
+    const ticket = await ticketRow(ticketId)
+    expect(ticket).toMatchObject({ status: TicketStatus.PROVISIONED, instance_id: attempt.provider_instance_id, version: before.version + 1, last_error_code: null })
+    expect(ticket.instance_ip).toMatch(/^10\./)
+    expect(ticket.finished_at).not.toBeNull()
+    expect(await eventTypes(ticketId)).toEqual([TicketEventType.ATTEMPT_STARTED, TicketEventType.ATTEMPT_SUCCEEDED, TicketEventType.PROVISIONED])
+    expect(await outcomes(ticketId)).toEqual(['CREATED'])
+  })
+
+  it('covers AE6：mock 为 fail 时同一 job 连续运行 3 次，前两次后轮次 RETRY_WAIT 且有 next_retry_at，第 3 次后轮次与工单失败', async () => {
+    await setMockMode(conn, 'fail')
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+
+    const first = await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+    expect(first).toMatchObject({ code: ProviderErrorCode.UNAVAILABLE, final: false })
+    let execution = await executionRow(executionId)
+    let [latest] = (await attempts(executionId)).slice(-1)
+    expect(execution).toMatchObject({ status: ExecutionStatus.RETRY_WAIT, failed_attempts: 1, lease_owner: null, last_error_code: ProviderErrorCode.UNAVAILABLE })
+    // 指数退避：round((2^1 − 1) × 3000) = 3000ms
+    expect(execution.next_retry_at.getTime() - latest.finished_at.getTime()).toBe(3000)
+    expect((await ticketRow(ticketId)).status).toBe(TicketStatus.PROVISIONING)
+
+    const second = await failureOf(executor.execute({ executionId, attemptsMade: 1, attempts: 3 }))
+    expect(second.final).toBe(false)
+    execution = await executionRow(executionId);
+    [latest] = (await attempts(executionId)).slice(-1)
+    expect(execution).toMatchObject({ status: ExecutionStatus.RETRY_WAIT, failed_attempts: 2 })
+    // round((2^2 − 1) × 3000) = 9000ms
+    expect(execution.next_retry_at.getTime() - latest.finished_at.getTime()).toBe(9000)
+
+    const third = await failureOf(executor.execute({ executionId, attemptsMade: 2, attempts: 3 }))
+    expect(third.final).toBe(true)
+    expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.FAILED, failed_attempts: 3, next_retry_at: null, lease_owner: null })
+    const ticket = await ticketRow(ticketId)
+    expect(ticket).toMatchObject({ status: TicketStatus.PROVISION_FAILED, last_error_code: ProviderErrorCode.UNAVAILABLE })
+    expect(ticket.last_error_message).toContain('503')
+
+    const rows = await attempts(executionId)
+    expect(rows.map(row => [row.attempt_no, row.status, row.error_code])).toEqual([
+      [1, AttemptStatus.FAILED, ProviderErrorCode.UNAVAILABLE],
+      [2, AttemptStatus.FAILED, ProviderErrorCode.UNAVAILABLE],
+      [3, AttemptStatus.FAILED, ProviderErrorCode.UNAVAILABLE],
+    ])
+    expect(await eventTypes(ticketId)).toEqual([
+      TicketEventType.ATTEMPT_STARTED,
+      TicketEventType.ATTEMPT_FAILED,
+      TicketEventType.RETRY_SCHEDULED,
+      TicketEventType.ATTEMPT_STARTED,
+      TicketEventType.ATTEMPT_FAILED,
+      TicketEventType.RETRY_SCHEDULED,
+      TicketEventType.ATTEMPT_STARTED,
+      TicketEventType.ATTEMPT_FAILED,
+      TicketEventType.EXECUTION_FAILED,
+    ])
+    expect(await outcomes(ticketId)).toEqual(['FAILED', 'FAILED', 'FAILED'])
+  })
+
+  it('失败尝试写结果时释放租约：失败后立即再次处理同一轮次能马上抢占成功', async () => {
+    await setMockMode(conn, 'fail')
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+
+    await setMockMode(conn, 'success')
+    expect(await executor.execute({ executionId, attemptsMade: 1, attempts: 3 })).toBe(ExecuteOutcome.SUCCEEDED)
+    expect((await attempts(executionId)).map(row => row.status)).toEqual([AttemptStatus.FAILED, AttemptStatus.SUCCEEDED])
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONED, last_error_code: null })
+  })
+
+  it('covers AE5：轮次已成功时再次处理（同 jobId 与不同 jobId 各一次）不新增尝试、不调用 mock、工单不变', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    await executor.execute({ executionId, ...JOB })
+    const ticketBefore = await ticketRow(ticketId)
+
+    // 同一 job 的重复消息与另一个指向同一轮次的 job：执行服务只以 executionId 定位
+    expect(await executor.execute({ executionId, attemptsMade: 0, attempts: 3 })).toBe(ExecuteOutcome.SKIPPED)
+    expect(await executorWith(moduleRef.get(CloudProvider), 'other-host:7:bbbbbb').execute({ executionId, attemptsMade: 0, attempts: 1 })).toBe(ExecuteOutcome.SKIPPED)
+
+    expect(await attempts(executionId)).toHaveLength(1)
+    expect(await outcomes(ticketId)).toEqual(['CREATED'])
+    expect(await ticketRow(ticketId)).toEqual(ticketBefore)
+  })
+
+  it('并发处理同一轮次：两个执行服务只有一个抢到租约并调用 mock，另一个跳过', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    const other = executorWith(moduleRef.get(CloudProvider), 'other-host:7:bbbbbb')
+
+    const results = await Promise.all([
+      executor.execute({ executionId, ...JOB }),
+      other.execute({ executionId, ...JOB }),
+    ])
+
+    expect([...results].sort()).toEqual([ExecuteOutcome.SKIPPED, ExecuteOutcome.SUCCEEDED])
+    expect(await attempts(executionId)).toHaveLength(1)
+    expect(await outcomes(ticketId)).toEqual(['CREATED'])
+    expect((await ticketRow(ticketId)).status).toBe(TicketStatus.PROVISIONED)
+  })
+
+  it('遗留 RUNNING 尝试且租约未过期时跳过；租约过期后新尝试把它标记为 INTERRUPTED 并以 attempt_no + 1 开始', async () => {
+    const ticketId = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISIONING, currentRound: 1 })
+    const executionId = await insertExecution(conn, { ticketId, status: ExecutionStatus.RUNNING, leaseOwner: 'dead-host:9:cccccc:0123456789ab', leaseOffsetMs: 5000 })
+    const leftoverId = await insertAttempt(conn, { executionId, ticketId, attemptNo: 1, status: AttemptStatus.RUNNING, workerId: 'dead-host:9:cccccc' })
+
+    expect(await executor.execute({ executionId, ...JOB })).toBe(ExecuteOutcome.SKIPPED)
+    expect(await outcomes(ticketId)).toEqual([])
+
+    await conn.query('UPDATE res_ticket_execution SET lease_until = DATE_SUB(NOW(3), INTERVAL 1 SECOND) WHERE id = ?', [executionId])
+    expect(await executor.execute({ executionId, ...JOB })).toBe(ExecuteOutcome.SUCCEEDED)
+
+    const rows = await attempts(executionId)
+    expect(rows.map(row => [row.id === leftoverId, row.attempt_no, row.status])).toEqual([
+      [true, 1, AttemptStatus.INTERRUPTED],
+      [false, 2, AttemptStatus.SUCCEEDED],
+    ])
+    expect(rows[0].error_code).toBe(INTERRUPTED_ERROR_CODE)
+    expect(await eventTypes(ticketId)).toEqual([
+      TicketEventType.ATTEMPT_INTERRUPTED,
+      TicketEventType.ATTEMPT_STARTED,
+      TicketEventType.ATTEMPT_SUCCEEDED,
+      TicketEventType.PROVISIONED,
+    ])
+  })
+
+  describe('provider 异常分类', () => {
+    let stub: Server
+    let stubUrl: string
+
+    beforeAll(async () => {
+      // 返回 200 但缺少实例字段的“厂商”
+      stub = createServer((_request, response) => {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ ok: true }))
+      })
+      await new Promise<void>(resolve => stub.listen(0, '127.0.0.1', resolve))
+      stubUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`
+    })
+
+    afterAll(async () => {
+      await new Promise(resolve => stub.close(resolve))
+    })
+
+    function clientWith(overrides: Partial<ResTicketConfig['mockCloud']>): CloudProviderClient {
+      return new CloudProviderClient({ ...cfg, mockCloud: { ...cfg.mockCloud, ...overrides } })
+    }
+
+    it.each([
+      ['mock 返回 401（令牌错误）', { token: 'x'.repeat(40) }, ProviderErrorCode.REJECTED, '401'],
+      ['200 响应缺少实例字段', 'stub', ProviderErrorCode.REJECTED, '缺少实例字段'],
+      ['连接被拒绝', { baseUrl: 'http://127.0.0.1:1' }, ProviderErrorCode.UNAVAILABLE, '连接失败'],
+    ])('%s 时尝试记为对应错误码的失败，不会被当成成功', async (_label, overrides, code, messagePart) => {
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const client = clientWith(overrides === 'stub' ? { baseUrl: stubUrl } : overrides as Partial<ResTicketConfig['mockCloud']>)
+
+      const error = await failureOf(executorWith(client, WORKER).execute({ executionId, ...JOB }))
+
+      expect(error.code).toBe(code)
+      const [attempt] = await attempts(executionId)
+      expect(attempt).toMatchObject({ status: AttemptStatus.FAILED, error_code: code, provider_instance_id: null })
+      expect(attempt.error_message).toContain(messagePart)
+      expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null, last_error_code: code })
+    })
+  })
+
+  it('租约被接管后原执行者的结果写入影响 0 行而被放弃，新持有者的租约与轮次状态不受影响', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    const providerA = new GatedProvider()
+    const providerB = new GatedProvider()
+    const runA = executorWith(providerA, 'worker-a:1:aaaaaa').execute({ executionId, ...JOB })
+    await providerA.entered.promise
+    const leaseA = (await executionRow(executionId)).lease_owner as string
+    expect(leaseA.startsWith('worker-a:1:aaaaaa:')).toBe(true)
+
+    // 模拟 A 停顿超过租约，B 接管
+    await conn.query('UPDATE res_ticket_execution SET lease_until = DATE_SUB(NOW(3), INTERVAL 1 SECOND) WHERE id = ?', [executionId])
+    const runB = executorWith(providerB, 'worker-b:2:bbbbbb').execute({ executionId, ...JOB })
+    await providerB.entered.promise
+    const leaseB = (await executionRow(executionId)).lease_owner as string
+    expect(leaseB.startsWith('worker-b:2:bbbbbb:')).toBe(true)
+    expect(leaseB).not.toBe(leaseA)
+
+    providerA.release({ instanceId: 'i-aaaaaaaaaaaaaaaa', privateIp: '10.0.0.1', existing: false })
+    expect(await runA).toBe(ExecuteOutcome.ABANDONED)
+    expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.RUNNING, lease_owner: leaseB })
+    expect((await attempts(executionId)).map(row => [row.attempt_no, row.status, row.worker_id])).toEqual([
+      [1, AttemptStatus.INTERRUPTED, 'worker-a:1:aaaaaa'],
+      [2, AttemptStatus.RUNNING, 'worker-b:2:bbbbbb'],
+    ])
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null })
+
+    providerB.release({ instanceId: 'i-bbbbbbbbbbbbbbbb', privateIp: '10.0.0.2', existing: true })
+    expect(await runB).toBe(ExecuteOutcome.SUCCEEDED)
+    expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.SUCCEEDED, lease_owner: null })
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONED, instance_id: 'i-bbbbbbbbbbbbbbbb' })
+  })
+
+  it('结果写入以本次租约令牌为条件：令牌被替换时即使尝试仍为执行中也放弃写入', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    const provider = new GatedProvider()
+    const run = executorWith(provider, 'worker-a:1:aaaaaa').execute({ executionId, ...JOB })
+    await provider.entered.promise
+    // 只替换租约令牌、不动尝试记录，单独验证 lease_owner 条件
+    await conn.query('UPDATE res_ticket_execution SET lease_owner = ? WHERE id = ?', ['worker-z:9:zzzzzz:000000000000', executionId])
+
+    provider.release({ instanceId: 'i-aaaaaaaaaaaaaaaa', privateIp: '10.0.0.1', existing: false })
+    expect(await run).toBe(ExecuteOutcome.ABANDONED)
+    expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.RUNNING, lease_owner: 'worker-z:9:zzzzzz:000000000000' })
+    expect((await attempts(executionId))[0].status).toBe(AttemptStatus.RUNNING)
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null })
+  })
+
+  it('工单已不在开通中时跳过并且不调用 mock', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    await conn.query('UPDATE res_ticket SET status = ? WHERE id = ?', [TicketStatus.PROVISION_FAILED, ticketId])
+
+    expect(await executor.execute({ executionId, ...JOB })).toBe(ExecuteOutcome.SKIPPED)
+    expect(await attempts(executionId)).toHaveLength(0)
+    expect(await outcomes(ticketId)).toEqual([])
+    expect((await executionRow(executionId)).status).toBe(ExecutionStatus.QUEUED)
+  })
+
+  it('covers AE10：timeout 模式下第 1 次尝试记为 PROVIDER_TIMEOUT 失败，第 2 次尝试拿到同一实例而成功，实例数为 1', async () => {
+    await setMockMode(conn, 'timeout')
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    const startedAt = Date.now()
+
+    const first = await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+    expect(first.code).toBe(ProviderErrorCode.TIMEOUT)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(cfg.providerTimeoutMs - 50)
+
+    // 服务端在 6.5 秒时完成创建
+    let created: mysql.RowDataPacket[] = []
+    while (created.length === 0 && Date.now() - startedAt < 9000) {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      created = await instanceRows(ticketId)
+    }
+    expect(created).toHaveLength(1)
+
+    expect(await executor.execute({ executionId, attemptsMade: 1, attempts: 3 })).toBe(ExecuteOutcome.SUCCEEDED)
+    const rows = await attempts(executionId)
+    expect(rows.map(row => [row.attempt_no, row.status, row.error_code])).toEqual([
+      [1, AttemptStatus.FAILED, ProviderErrorCode.TIMEOUT],
+      [2, AttemptStatus.SUCCEEDED, null],
+    ])
+    expect(rows[1].provider_instance_id).toBe(created[0].instance_id)
+    expect(await instanceRows(ticketId)).toHaveLength(1)
+    expect(await outcomes(ticketId)).toEqual(['TIMEOUT_CREATED', 'EXISTING'])
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONED, instance_id: created[0].instance_id })
+  }, 30_000)
+})

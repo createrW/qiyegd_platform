@@ -1,0 +1,386 @@
+import { randomBytes } from 'node:crypto'
+
+import { Inject, Injectable, Logger } from '@nestjs/common'
+import { InjectEntityManager } from '@nestjs/typeorm'
+import { EntityManager } from 'typeorm'
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
+
+import { isFinalJobAttempt, nextRetryAt } from '../domain/retry-policy'
+import { ACTIVE_EXECUTION_STATUSES, CLAIMABLE_EXECUTION_STATUSES } from '../domain/ticket-state-machine'
+import { ActorType, AttemptStatus, ExecutionStatus, TicketEventType, TicketStatus } from '../domain/ticket-status'
+import { TicketAttemptEntity } from '../entities/ticket-attempt.entity'
+import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
+import { TicketEntity } from '../entities/ticket.entity'
+import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
+import { provisionIdempotencyKey, WORKER_ID } from '../resource-ticket.constants'
+import { EventActor, TicketEventService, truncateMessage } from '../services/ticket-event.service'
+import { CloudProvider, ProviderError, ProviderErrorCode, ProvisionedInstance } from './cloud-provider.client'
+
+export interface ExecuteJobInput {
+  executionId: number
+  /** 本次运行开始时 bull job 已失败的次数 */
+  attemptsMade: number
+  /** bull job 的总尝试次数 */
+  attempts: number
+}
+
+export enum ExecuteOutcome {
+  /** 重复消息、租约被他人持有或工单已不在本轮开通中：未调用开通接口 */
+  SKIPPED = 'SKIPPED',
+  SUCCEEDED = 'SUCCEEDED',
+  /** 租约已被接管：本次结果放弃写入 */
+  ABANDONED = 'ABANDONED',
+}
+
+/** 本次尝试失败且结果已落库；向 bull 抛出，非最后一次时按指数退避重试 */
+export class ProvisionAttemptError extends Error {
+  constructor(readonly code: string, message: string, readonly final: boolean) {
+    super(message)
+    this.name = 'ProvisionAttemptError'
+  }
+}
+
+/** 结果写入时发现租约已不属于本次执行 */
+class LeaseLostError extends Error {}
+
+interface Claim {
+  executionId: number
+  ticketId: number
+  roundNo: number
+  attemptId: number
+  attemptNo: number
+  failedAttempts: number
+  maxAttempts: number
+  spec: string
+  osImage: string
+  leaseToken: string
+}
+
+export const INTERRUPTED_ERROR_CODE = 'WORKER_INTERRUPTED'
+
+/**
+ * 开通执行（KTD8）：
+ * 1. 事务内锁住执行轮次；轮次已终态或工单不在本轮开通中时跳过（重复消息）。
+ * 2. 以 `lease_until IS NULL OR lease_until < NOW(3)` 为条件抢占租约，写入本次唯一令牌；抢不到即跳过、不调用开通接口。
+ *    抢到后把本轮遗留的“执行中”尝试标记为中断，再插入新尝试。
+ * 3. 以按工单的幂等键调用开通接口。
+ * 4. 结果事务先以 `lease_owner = 本次令牌` 条件更新轮次并释放租约，影响 0 行即说明已被接管，整笔放弃；
+ *    其后的尝试、工单与事件写入都在该行锁保护下完成。时间比较全部使用数据库时间。
+ */
+@Injectable()
+export class ProvisionExecutorService {
+  private readonly logger = new Logger(ProvisionExecutorService.name)
+  private readonly actor: EventActor
+
+  constructor(
+    @InjectEntityManager() private readonly em: EntityManager,
+    private readonly events: TicketEventService,
+    private readonly provider: CloudProvider,
+    @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
+    @Inject(WORKER_ID) private readonly workerId: string,
+  ) {
+    this.actor = { type: ActorType.WORKER, name: workerId }
+  }
+
+  async execute(input: ExecuteJobInput): Promise<ExecuteOutcome> {
+    const leaseToken = `${this.workerId}:${randomBytes(6).toString('hex')}`
+    const claim = await this.claim(input, leaseToken)
+    if (!claim)
+      return ExecuteOutcome.SKIPPED
+
+    const startedAt = Date.now()
+    let instance: ProvisionedInstance
+    try {
+      instance = await this.provider.createInstance({
+        idempotencyKey: provisionIdempotencyKey(claim.ticketId),
+        spec: claim.spec,
+        osImage: claim.osImage,
+        ticketId: claim.ticketId,
+      })
+    }
+    catch (error) {
+      const failure = error instanceof ProviderError
+        ? error
+        : new ProviderError(ProviderErrorCode.UNAVAILABLE, String((error as Error)?.message ?? error))
+      // bull 不再重试，或本轮失败次数已到上限，都按最后一次处理
+      const final = isFinalJobAttempt(input.attemptsMade, input.attempts) || claim.failedAttempts + 1 >= claim.maxAttempts
+      const recorded = await this.recordFailure(claim, failure, final, input, Date.now() - startedAt)
+      if (!recorded)
+        return ExecuteOutcome.ABANDONED
+      throw new ProvisionAttemptError(failure.code, failure.message, final)
+    }
+
+    const recorded = await this.recordSuccess(claim, instance, Date.now() - startedAt)
+    return recorded ? ExecuteOutcome.SUCCEEDED : ExecuteOutcome.ABANDONED
+  }
+
+  private async claim(input: ExecuteJobInput, leaseToken: string): Promise<Claim | null> {
+    return this.em.transaction(async (manager) => {
+      const execution = await manager
+        .createQueryBuilder(TicketExecutionEntity, 'e')
+        .setLock('pessimistic_write')
+        .where('e.id = :id', { id: input.executionId })
+        .getOne()
+      if (!execution) {
+        this.logger.warn(`跳过：执行轮次 ${input.executionId} 不存在`)
+        return null
+      }
+      if (!ACTIVE_EXECUTION_STATUSES.includes(execution.status)) {
+        this.logger.log(`跳过：执行轮次 ${execution.id} 已是 ${execution.status}（重复消息）`)
+        return null
+      }
+      const ticket = await manager.findOneBy(TicketEntity, { id: execution.ticketId })
+      if (!ticket || ticket.status !== TicketStatus.PROVISIONING || Number(ticket.currentExecutionId) !== execution.id) {
+        this.logger.warn(`跳过：工单 ${execution.ticketId} 不在本轮开通中（status=${ticket?.status}，currentExecution=${ticket?.currentExecutionId}）`)
+        return null
+      }
+
+      const claimed = await manager
+        .createQueryBuilder()
+        .update(TicketExecutionEntity)
+        .set({
+          status: ExecutionStatus.RUNNING,
+          leaseOwner: leaseToken,
+          leaseUntil: () => `DATE_ADD(NOW(3), INTERVAL ${Math.trunc(this.config.leaseMs) * 1000} MICROSECOND)`,
+          startedAt: () => 'COALESCE(started_at, NOW(3))',
+          nextRetryAt: null,
+        })
+        .where('id = :id', { id: execution.id })
+        .andWhere('status IN (:...claimable)', { claimable: CLAIMABLE_EXECUTION_STATUSES })
+        .andWhere('(lease_until IS NULL OR lease_until < NOW(3))')
+        .execute()
+      if (claimed.affected !== 1) {
+        this.logger.log(`跳过：执行轮次 ${execution.id} 的租约仍由其他执行者持有`)
+        return null
+      }
+
+      const leftovers = await manager.find(TicketAttemptEntity, {
+        where: { executionId: execution.id, status: AttemptStatus.RUNNING },
+        order: { attemptNo: 'ASC' },
+      })
+      for (const leftover of leftovers) {
+        await manager.update(TicketAttemptEntity, { id: leftover.id, status: AttemptStatus.RUNNING }, {
+          status: AttemptStatus.INTERRUPTED,
+          finishedAt: new Date(),
+          durationMs: Math.max(0, Date.now() - new Date(leftover.startedAt).getTime()),
+          errorCode: INTERRUPTED_ERROR_CODE,
+          errorMessage: '执行者中断或被接管，本次尝试结果未知；后续尝试以同一幂等键继续',
+        })
+        await this.events.append(manager, {
+          ticketId: execution.ticketId,
+          eventType: TicketEventType.ATTEMPT_INTERRUPTED,
+          actor: this.actor,
+          executionId: execution.id,
+          attemptId: leftover.id,
+          detail: { attemptNo: leftover.attemptNo, workerId: leftover.workerId },
+        })
+      }
+
+      const { maxNo } = await manager
+        .createQueryBuilder(TicketAttemptEntity, 'a')
+        .select('MAX(a.attemptNo)', 'maxNo')
+        .where('a.executionId = :id', { id: execution.id })
+        .getRawOne<{ maxNo: number | null }>()
+      const attemptNo = Number(maxNo ?? 0) + 1
+      const inserted = await manager.insert(TicketAttemptEntity, {
+        executionId: execution.id,
+        ticketId: execution.ticketId,
+        roundNo: execution.roundNo,
+        attemptNo,
+        status: AttemptStatus.RUNNING,
+        workerId: this.workerId,
+        jobAttemptsMade: input.attemptsMade,
+        startedAt: new Date(),
+      })
+      const attemptId = Number(inserted.identifiers[0].id)
+      await this.events.append(manager, {
+        ticketId: execution.ticketId,
+        eventType: TicketEventType.ATTEMPT_STARTED,
+        actor: this.actor,
+        executionId: execution.id,
+        attemptId,
+        detail: { roundNo: execution.roundNo, attemptNo, jobAttemptsMade: input.attemptsMade, maxAttempts: execution.maxAttempts },
+      })
+
+      return {
+        executionId: execution.id,
+        ticketId: execution.ticketId,
+        roundNo: execution.roundNo,
+        attemptId,
+        attemptNo,
+        failedAttempts: execution.failedAttempts,
+        maxAttempts: execution.maxAttempts,
+        spec: ticket.spec,
+        osImage: ticket.osImage,
+        leaseToken,
+      }
+    })
+  }
+
+  private async recordSuccess(claim: Claim, instance: ProvisionedInstance, durationMs: number): Promise<boolean> {
+    const now = new Date()
+    return this.writeResult(claim, async (manager) => {
+      await this.releaseExecution(manager, claim, {
+        status: ExecutionStatus.SUCCEEDED,
+        finishedAt: now,
+        nextRetryAt: null,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+      })
+      await this.finishAttempt(manager, claim, {
+        status: AttemptStatus.SUCCEEDED,
+        finishedAt: now,
+        durationMs,
+        providerInstanceId: instance.instanceId,
+      })
+      await this.events.append(manager, {
+        ticketId: claim.ticketId,
+        eventType: TicketEventType.ATTEMPT_SUCCEEDED,
+        actor: this.actor,
+        executionId: claim.executionId,
+        attemptId: claim.attemptId,
+        detail: { attemptNo: claim.attemptNo, instanceId: instance.instanceId, existing: instance.existing, durationMs },
+      })
+      const updated = await this.updateTicket(manager, claim, {
+        status: TicketStatus.PROVISIONED,
+        instanceId: instance.instanceId,
+        instanceIp: instance.privateIp,
+        finishedAt: now,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+      })
+      if (updated) {
+        await this.events.append(manager, {
+          ticketId: claim.ticketId,
+          eventType: TicketEventType.PROVISIONED,
+          actor: this.actor,
+          executionId: claim.executionId,
+          fromStatus: TicketStatus.PROVISIONING,
+          toStatus: TicketStatus.PROVISIONED,
+          detail: { roundNo: claim.roundNo, instanceId: instance.instanceId, privateIp: instance.privateIp },
+        })
+      }
+    })
+  }
+
+  private async recordFailure(claim: Claim, failure: ProviderError, final: boolean, input: ExecuteJobInput, durationMs: number): Promise<boolean> {
+    const now = new Date()
+    const message = truncateMessage(failure.message)
+    const retryAt = final ? null : nextRetryAt(now, input.attemptsMade + 1, this.config.backoffMs)
+    return this.writeResult(claim, async (manager) => {
+      await this.releaseExecution(manager, claim, {
+        status: final ? ExecutionStatus.FAILED : ExecutionStatus.RETRY_WAIT,
+        failedAttempts: () => 'failed_attempts + 1',
+        lastErrorCode: failure.code,
+        lastErrorMessage: message,
+        nextRetryAt: retryAt,
+        finishedAt: final ? now : null,
+      })
+      await this.finishAttempt(manager, claim, {
+        status: AttemptStatus.FAILED,
+        finishedAt: now,
+        durationMs,
+        errorCode: failure.code,
+        errorMessage: message,
+      })
+      await this.events.append(manager, {
+        ticketId: claim.ticketId,
+        eventType: TicketEventType.ATTEMPT_FAILED,
+        actor: this.actor,
+        executionId: claim.executionId,
+        attemptId: claim.attemptId,
+        detail: { attemptNo: claim.attemptNo, errorCode: failure.code, errorMessage: message, durationMs },
+      })
+
+      if (final) {
+        const updated = await this.updateTicket(manager, claim, {
+          status: TicketStatus.PROVISION_FAILED,
+          lastErrorCode: failure.code,
+          lastErrorMessage: message,
+          finishedAt: now,
+        })
+        await this.events.append(manager, {
+          ticketId: claim.ticketId,
+          eventType: TicketEventType.EXECUTION_FAILED,
+          actor: this.actor,
+          executionId: claim.executionId,
+          fromStatus: updated ? TicketStatus.PROVISIONING : null,
+          toStatus: updated ? TicketStatus.PROVISION_FAILED : null,
+          detail: {
+            roundNo: claim.roundNo,
+            failedAttempts: claim.failedAttempts + 1,
+            maxAttempts: claim.maxAttempts,
+            errorCode: failure.code,
+            errorMessage: message,
+          },
+        })
+        return
+      }
+
+      // 仍在开通中，但把最近一次失败原因同步到工单，便于列表与详情定位
+      await this.updateTicket(manager, claim, { lastErrorCode: failure.code, lastErrorMessage: message })
+      await this.events.append(manager, {
+        ticketId: claim.ticketId,
+        eventType: TicketEventType.RETRY_SCHEDULED,
+        actor: this.actor,
+        executionId: claim.executionId,
+        attemptId: claim.attemptId,
+        detail: {
+          nextAttemptNo: claim.attemptNo + 1,
+          nextRetryAt: retryAt.toISOString(),
+          delayMs: retryAt.getTime() - now.getTime(),
+        },
+      })
+    })
+  }
+
+  /** 结果事务：租约丢失时回滚整笔写入并返回 false */
+  private async writeResult(claim: Claim, work: (manager: EntityManager) => Promise<void>): Promise<boolean> {
+    try {
+      await this.em.transaction(work)
+      return true
+    }
+    catch (error) {
+      if (error instanceof LeaseLostError) {
+        this.logger.warn(`放弃写入：执行轮次 ${claim.executionId} 第 ${claim.attemptNo} 次尝试的租约已被接管`)
+        return false
+      }
+      throw error
+    }
+  }
+
+  /** 以本次租约令牌为条件更新轮次并释放租约；影响 0 行即已被接管 */
+  private async releaseExecution(manager: EntityManager, claim: Claim, patch: QueryDeepPartialEntity<TicketExecutionEntity>): Promise<void> {
+    const result = await manager
+      .createQueryBuilder()
+      .update(TicketExecutionEntity)
+      .set({ ...patch, leaseOwner: null, leaseUntil: null })
+      .where('id = :id', { id: claim.executionId })
+      .andWhere('lease_owner = :leaseToken', { leaseToken: claim.leaseToken })
+      .andWhere('status = :running', { running: ExecutionStatus.RUNNING })
+      .execute()
+    if (result.affected !== 1)
+      throw new LeaseLostError()
+  }
+
+  private async finishAttempt(manager: EntityManager, claim: Claim, patch: QueryDeepPartialEntity<TicketAttemptEntity>): Promise<void> {
+    const result = await manager.update(TicketAttemptEntity, { id: claim.attemptId, status: AttemptStatus.RUNNING }, patch)
+    if (result.affected !== 1)
+      throw new LeaseLostError()
+  }
+
+  /** 工单只在仍处于本轮开通中时更新（KTD8），每次写入递增 version */
+  private async updateTicket(manager: EntityManager, claim: Claim, patch: QueryDeepPartialEntity<TicketEntity>): Promise<boolean> {
+    const result = await manager
+      .createQueryBuilder()
+      .update(TicketEntity)
+      .set({ ...patch, version: () => 'version + 1' })
+      .where('id = :id', { id: claim.ticketId })
+      .andWhere('status = :provisioning', { provisioning: TicketStatus.PROVISIONING })
+      .andWhere('current_execution_id = :executionId', { executionId: claim.executionId })
+      .execute()
+    if (result.affected !== 1)
+      this.logger.warn(`工单 ${claim.ticketId} 已不在执行轮次 ${claim.executionId} 的开通中，未更新工单`)
+    return result.affected === 1
+  }
+}

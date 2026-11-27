@@ -2,53 +2,25 @@
  * U8：模拟云接口（真实 Fastify HTTP 服务 + MySQL qiyegd_test）。
  * 测试应用复刻 main.ts 的全局前缀、ValidationPipe、上游响应包装拦截器与异常过滤器，验证 @Bypass 与真实 HTTP 状态。
  */
-import { HttpStatus, Logger, ValidationPipe } from '@nestjs/common'
+import { Logger } from '@nestjs/common'
 import { ConditionalModule, ConfigModule } from '@nestjs/config'
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core'
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify'
+import { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
 import { getRepositoryToken } from '@nestjs/typeorm'
 import axios, { AxiosError, AxiosInstance } from 'axios'
 import mysql from 'mysql2/promise'
 
-import { AllExceptionsFilter } from '~/common/filters/any-exception.filter'
-import { TransformInterceptor } from '~/common/interceptors/transform.interceptor'
 import { MockCloudInstanceEntity } from '~/modules/mock-cloud/entities/mock-cloud-instance.entity'
 import { MockCloudRequestEntity } from '~/modules/mock-cloud/entities/mock-cloud-request.entity'
 import { MOCK_CLOUD_INSTANCES_PATH, MOCK_CLOUD_TOKEN_HEADER, MOCK_MODE_PARAM_KEY } from '~/modules/mock-cloud/mock-cloud.constants'
 import { MockCloudModule } from '~/modules/mock-cloud/mock-cloud.module'
-import { loadResTicketConfig, RES_TICKET_CONFIG, ResTicketConfig } from '~/modules/resource-ticket/resource-ticket.config'
+import { loadResTicketConfig } from '~/modules/resource-ticket/resource-ticket.config'
 import { ParamConfigEntity } from '~/modules/system/param-config/param-config.entity'
 
-import { testConfig, testTypeOrmModule } from '../support/test-app'
+import { mockOutcomes, setMockMode, startHttpApp as startApp, startMockCloud, MOCK_TOKEN as TOKEN } from '../support/mock-cloud-server'
 import { openTestConnection, resetTicketTables } from '../support/test-db'
 
-const TOKEN = 'mock-cloud-integration-token-0123456789abcdef'
 const PROVIDER_TIMEOUT_MS = 5000
-
-async function startApp(imports: any[], cfg?: ResTicketConfig): Promise<NestFastifyApplication> {
-  let builder = Test.createTestingModule({
-    imports: [testTypeOrmModule([ParamConfigEntity]), ...imports],
-    providers: [
-      { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
-      { provide: APP_FILTER, useClass: AllExceptionsFilter },
-    ],
-  })
-  if (cfg)
-    builder = builder.overrideProvider(RES_TICKET_CONFIG).useValue(cfg)
-  const moduleRef = await builder.compile()
-  const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
-  app.setGlobalPrefix('api')
-  app.useGlobalPipes(new ValidationPipe({
-    transform: true,
-    whitelist: true,
-    transformOptions: { enableImplicitConversion: true },
-    errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
-    stopAtFirstError: true,
-  }))
-  await app.listen(0, '127.0.0.1')
-  return app
-}
 
 async function clientOf(app: NestFastifyApplication): Promise<AxiosInstance> {
   return axios.create({ baseURL: await app.getUrl(), validateStatus: () => true })
@@ -86,24 +58,17 @@ describe('模拟云接口（U8）', () => {
   const post = (key: string, token: string | null = TOKEN, timeout?: number) =>
     http.post(MOCK_CLOUD_INSTANCES_PATH, requestBody(key), { headers: token === null ? {} : { [MOCK_CLOUD_TOKEN_HEADER]: token }, timeout })
 
-  async function setMode(mode: string): Promise<void> {
-    await conn.query('UPDATE sys_config SET value = ? WHERE `key` = ?', [mode, MOCK_MODE_PARAM_KEY])
-  }
+  const setMode = (mode: string) => setMockMode(conn, mode)
+  const outcomes = (key: string) => mockOutcomes(conn, key)
 
   async function instances(key: string): Promise<mysql.RowDataPacket[]> {
     const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT * FROM mock_cloud_instance WHERE idempotency_key = ?', [key])
     return rows
   }
 
-  async function outcomes(key: string): Promise<string[]> {
-    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT outcome FROM mock_cloud_request WHERE idempotency_key = ? ORDER BY id', [key])
-    return rows.map(row => row.outcome)
-  }
-
   beforeAll(async () => {
     conn = await openTestConnection()
-    const defaults = testConfig()
-    app = await startApp([MockCloudModule], testConfig({ mockCloud: { ...defaults.mockCloud, enabled: true, token: TOKEN } }))
+    app = await startMockCloud()
     http = await clientOf(app)
   })
 
