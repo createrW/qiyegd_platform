@@ -1,0 +1,46 @@
+ Container qiyegd-web-1 Running 
+ Container qiyegd-mysql-1 Running 
+ Container qiyegd-redis-1 Running 
+ Container qiyegd-api-1 Running 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-web-1 Running 
+ Container qiyegd-mysql-1 Running 
+ Container qiyegd-redis-1 Running 
+ Container qiyegd-api-1 Running 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-e2e-run-d437c196d860 Creating 
+ Container qiyegd-e2e-run-d437c196d860 Created 
+ Container qiyegd-redis-1 Running 
+ Container qiyegd-api-1 Running 
+ Container qiyegd-web-1 Running 
+ Container qiyegd-mysql-1 Running 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-e2e-run-36ec9559116d Creating 
+ Container qiyegd-e2e-run-36ec9559116d Created 
+
+Running 8 tests using 1 worker
+
+  ✓  1 [chromium] › tests/ticket-flow.spec.ts:51:1 › AE13：员工表单提交 → 主管在审批队列同意 → 详情页自动推进到“已开通”并显示实例信息 (16.0s)
+  ✓  2 [chromium] › tests/ticket-flow.spec.ts:86:1 › AE8（刷新）：开通进行中刷新详情页，状态与时间线和接口一致；终态后刷新仍一致 (12.7s)
+  ✓  3 [chromium] › tests/ticket-flow.spec.ts:114:1 › 主管在追踪页导出 CSV 成功下载，文件内容只含本部门工单 (3.7s)
+  ✓  4 [chromium] › tests/ticket-flow.spec.ts:131:1 › AE1：A 主管的审批队列与追踪页看不到 B 部门工单，直接访问 B 工单详情显示“工单不存在或无权访问” (9.8s)
+  ✓  5 [chromium] › tests/ticket-flow.spec.ts:147:1 › AE6：模拟云失败后详情页显示失败原因与重试按钮；切回 success 点击重试，最终“已开通” (28.1s)
+  ✓  6 [chromium] › tests/ticket-flow.spec.ts:172:1 › 表单重复快速点击“提交”只生成 1 张工单 (8.7s)
+  ✓  7 [chromium] › tests/ticket-flow.spec.ts:188:1 › 页面元数据加载失败：追踪页显示错误态与“重试”，我的申请页显示“重新加载”；接口恢复后点击即恢复 (15.9s)
+  ✓  8 [chromium] › tests/ticket-flow.spec.ts:222:1 › 详情页并发刷新：先发后到的旧响应不会覆盖操作后的新状态 (4.4s)
+
+  8 passed (1.7m)
+npm notice
+npm notice New major version of npm available! 11.20.0 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

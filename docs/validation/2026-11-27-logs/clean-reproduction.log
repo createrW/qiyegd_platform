@@ -1,0 +1,592 @@
+# 干净复现原始输出（已去除终端颜色码；省略迁移执行时逐条回显的 SQL 共 756 行，保留 591 行；仓库路径替换为 <repo>）
+== start 2026-11-27 04:35:06 -0800
+ Container qiyegd-web-1 Stopping 
+ Container qiyegd-dev-1 Stopping 
+ Container qiyegd-worker-1 Stopping 
+ Container qiyegd-dev-1 Stopped 
+ Container qiyegd-dev-1 Removing 
+ Container qiyegd-worker-1 Stopped 
+ Container qiyegd-worker-1 Removing 
+ Container qiyegd-dev-1 Removed 
+ Container qiyegd-worker-1 Removed 
+ Container qiyegd-web-1 Stopped 
+ Container qiyegd-web-1 Removing 
+ Container qiyegd-web-1 Removed 
+ Container qiyegd-api-1 Stopping 
+ Container qiyegd-api-1 Stopped 
+ Container qiyegd-api-1 Removing 
+ Container qiyegd-api-1 Removed 
+ Container qiyegd-redis-1 Stopping 
+ Container qiyegd-mysql-1 Stopping 
+ Container qiyegd-redis-1 Stopped 
+ Container qiyegd-redis-1 Removing 
+ Container qiyegd-redis-1 Removed 
+ Container qiyegd-mysql-1 Stopped 
+ Container qiyegd-mysql-1 Removing 
+ Container qiyegd-mysql-1 Removed 
+ Network qiyegd_default Removing 
+ Network qiyegd_default Removed 
+qiyegd_mysql_data
+qiyegd_redis_data
+qiyegd_be_node_modules
+qiyegd_fe_node_modules
+qiyegd_fe_pkg_components_nm
+qiyegd_fe_pkg_http2_proxy_nm
+qiyegd_fe_pkg_msw_nm
+qiyegd_fe_pkg_tinymce_nm
+qiyegd_e2e_node_modules
+== volumes after rm:
+qiyegd_pnpm_store
+qiyegd_spec_first_home
+== generated files removed; running setup 2026-11-27 04:35:24 -0800
+ Image qiyegd/devenv:node22.22.2-pnpm10.34.9 Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 567B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.15kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22.22.2-bookworm-slim
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 2B done
+#4 DONE 0.0s
+
+#5 [1/5] FROM docker.io/library/node:22.22.2-bookworm-slim@sha256:9f6d5975c7dca860947d3915877f85607946403fc55349f39b4bc3688448bb6e
+#5 resolve docker.io/library/node:22.22.2-bookworm-slim@sha256:9f6d5975c7dca860947d3915877f85607946403fc55349f39b4bc3688448bb6e done
+#5 DONE 0.0s
+
+#6 [4/5] RUN git config --system --add safe.directory '*'
+#6 CACHED
+
+#7 [2/5] RUN apt-get update   && apt-get install -y --no-install-recommends git ca-certificates curl python3 procps   && rm -rf /var/lib/apt/lists/*
+#7 CACHED
+
+#8 [3/5] RUN npm install -g pnpm@10.34.9 spec-first@1.16.0   && npm cache clean --force
+#8 CACHED
+
+#9 [5/5] WORKDIR /workspace
+#9 CACHED
+
+#10 exporting to image
+#10 exporting layers done
+#10 exporting manifest sha256:54ccedc6c373a0fb31ba2e3e842c70da4759c10be5383eeb5cdc836ef8c3bdc7 done
+#10 exporting config sha256:0a5d94216323149adaf62a6cddc50b3261ca0daad41128410980d0e366b0d88f done
+#10 exporting attestation manifest sha256:0af8d9c47119ee22527c800afdb0716d44c47b6fd3264ab6b60ed20931898518
+#10 exporting attestation manifest sha256:0af8d9c47119ee22527c800afdb0716d44c47b6fd3264ab6b60ed20931898518 done
+#10 exporting manifest list sha256:99d4f1b2ed4570be6f4c80948f202a30ecc35f82ed5fc84cb89b1e5a43b150a3 done
+#10 naming to docker.io/qiyegd/devenv:node22.22.2-pnpm10.34.9 done
+#10 unpacking to docker.io/qiyegd/devenv:node22.22.2-pnpm10.34.9 done
+#10 DONE 0.0s
+
+#11 resolving provenance for metadata file
+#11 DONE 0.0s
+ Image qiyegd/devenv:node22.22.2-pnpm10.34.9 Built 
+ Volume qiyegd_fe_pkg_components_nm Creating 
+ Network qiyegd_default Creating 
+ Volume qiyegd_fe_node_modules Creating 
+ Volume qiyegd_be_node_modules Creating 
+ Volume qiyegd_mysql_data Creating 
+ Volume qiyegd_fe_pkg_http2_proxy_nm Creating 
+ Volume qiyegd_redis_data Creating 
+ Volume qiyegd_mysql_data Creating 
+ Volume qiyegd_fe_pkg_tinymce_nm Creating 
+ Volume qiyegd_fe_pkg_tinymce_nm Creating 
+ Volume qiyegd_fe_pkg_http2_proxy_nm Creating 
+ Volume qiyegd_be_node_modules Creating 
+ Volume qiyegd_redis_data Creating 
+ Volume qiyegd_fe_node_modules Creating 
+ Volume qiyegd_fe_pkg_msw_nm Creating 
+ Volume qiyegd_fe_pkg_msw_nm Creating 
+ Volume qiyegd_fe_pkg_components_nm Creating 
+ Network qiyegd_default Creating 
+ Volume qiyegd_mysql_data Created 
+ Volume qiyegd_mysql_data Created 
+ Volume qiyegd_fe_pkg_components_nm Created 
+ Volume qiyegd_fe_pkg_components_nm Created 
+ Volume qiyegd_fe_node_modules Created 
+ Volume qiyegd_fe_node_modules Created 
+ Volume qiyegd_redis_data Created 
+ Volume qiyegd_redis_data Created 
+ Volume qiyegd_fe_pkg_http2_proxy_nm Created 
+ Volume qiyegd_fe_pkg_http2_proxy_nm Created 
+ Volume qiyegd_fe_pkg_msw_nm Created 
+ Volume qiyegd_fe_pkg_msw_nm Created 
+ Volume qiyegd_be_node_modules Created 
+ Volume qiyegd_be_node_modules Created 
+ Volume qiyegd_fe_pkg_tinymce_nm Created 
+ Volume qiyegd_fe_pkg_tinymce_nm Created 
+ Network qiyegd_default Created 
+ Network qiyegd_default Created 
+ Container qiyegd-mysql-1 Creating 
+ Container qiyegd-redis-1 Creating 
+ Container qiyegd-redis-1 Created 
+ Container qiyegd-mysql-1 Created 
+ Container qiyegd-dev-1 Creating 
+ Container qiyegd-dev-1 Created 
+ Container qiyegd-mysql-1 Starting 
+ Container qiyegd-redis-1 Starting 
+ Container qiyegd-mysql-1 Started 
+ Container qiyegd-redis-1 Started 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-dev-1 Starting 
+ Container qiyegd-dev-1 Started 
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +1452
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 1452, reused 1449, downloaded 0, added 110
+Progress: resolved 1452, reused 1449, downloaded 0, added 592
+Progress: resolved 1452, reused 1449, downloaded 0, added 894
+Progress: resolved 1452, reused 1449, downloaded 0, added 1282
+Progress: resolved 1452, reused 1449, downloaded 0, added 1452, done
+.../node_modules/msgpackr-extract install$ node-gyp-build-optional-packages
+.../node_modules/msgpackr-extract install: node:internal/errors:540
+.../node_modules/msgpackr-extract install:       throw error;
+.../node_modules/msgpackr-extract install:       ^
+.../node_modules/msgpackr-extract install: TypeError [ERR_INVALID_ARG_TYPE]: The "id" argument must be of type string. Received undefined
+.../node_modules/msgpackr-extract install:     at Module.require (node:internal/modules/cjs/loader:1456:3)
+.../node_modules/msgpackr-extract install:     at require (node:internal/modules/helpers:147:16)
+.../node_modules/msgpackr-extract install:     at load (/workspace/backend/node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/node-gyp-build.js:28:10)
+.../node_modules/msgpackr-extract install:     at Object.<anonymous> (/workspace/backend/node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/build-test.js:19:19)
+.../node_modules/msgpackr-extract install:     at Module._compile (node:internal/modules/cjs/loader:1705:14)
+.../node_modules/msgpackr-extract install:     at Object..js (node:internal/modules/cjs/loader:1838:10)
+.../node_modules/msgpackr-extract install:     at Module.load (node:internal/modules/cjs/loader:1441:32)
+.../node_modules/msgpackr-extract install:     at Function._load (node:internal/modules/cjs/loader:1263:12)
+.../node_modules/msgpackr-extract install:     at TracingChannel.traceSync (node:diagnostics_channel:328:14)
+.../node_modules/msgpackr-extract install:     at wrapModuleLoad (node:internal/modules/cjs/loader:237:24) {
+.../node_modules/msgpackr-extract install:   code: 'ERR_INVALID_ARG_TYPE'
+.../node_modules/msgpackr-extract install: }
+.../node_modules/msgpackr-extract install: Node.js v22.22.2
+.../node_modules/msgpackr-extract install: The failure above indicates the primary issue with the native builds which are included for all major platforms. Will now attempt to build the package locally in case this can be resolved by re-compiling.
+.../node_modules/msgpackr-extract install: gyp info it worked if it ends with ok
+.../node_modules/msgpackr-extract install: gyp info using node-gyp@10.1.0
+.../node_modules/msgpackr-extract install: gyp info using node@22.22.2 | linux | arm64
+.../node_modules/msgpackr-extract install: gyp info find Python using Python version 3.11.2 found at "/usr/bin/python3"
+.../node_modules/msgpackr-extract install: gyp http GET https://nodejs.org/download/release/v22.22.2/node-v22.22.2-headers.tar.gz
+.../node_modules/msgpackr-extract install: gyp http 200 https://nodejs.org/download/release/v22.22.2/node-v22.22.2-headers.tar.gz
+.../node_modules/msgpackr-extract install: gyp http GET https://nodejs.org/download/release/v22.22.2/SHASUMS256.txt
+.../node_modules/msgpackr-extract install: gyp http 200 https://nodejs.org/download/release/v22.22.2/SHASUMS256.txt
+.../node_modules/msgpackr-extract install: gyp info spawn /usr/bin/python3
+.../node_modules/msgpackr-extract install: gyp info spawn args [
+.../node_modules/msgpackr-extract install: gyp info spawn args '/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/gyp_main.py',
+.../node_modules/msgpackr-extract install: gyp info spawn args 'binding.gyp',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-f',
+.../node_modules/msgpackr-extract install: gyp info spawn args 'make',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-I',
+.../node_modules/msgpackr-extract install: gyp info spawn args '/workspace/backend/node_modules/.pnpm/msgpackr-extract@3.0.3/node_modules/msgpackr-extract/build/config.gypi',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-I',
+.../node_modules/msgpackr-extract install: gyp info spawn args '/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/addon.gypi',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-I',
+.../node_modules/msgpackr-extract install: gyp info spawn args '/root/.cache/node-gyp/22.22.2/include/node/common.gypi',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dlibrary=shared_library',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dvisibility=default',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dnode_root_dir=/root/.cache/node-gyp/22.22.2',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dnode_gyp_dir=/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dnode_lib_file=/root/.cache/node-gyp/22.22.2/<(target_arch)/node.lib',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dmodule_root_dir=/workspace/backend/node_modules/.pnpm/msgpackr-extract@3.0.3/node_modules/msgpackr-extract',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Dnode_engine=v8',
+.../node_modules/msgpackr-extract install: gyp info spawn args '--depth=.',
+.../node_modules/msgpackr-extract install: gyp info spawn args '--no-parallel',
+.../node_modules/msgpackr-extract install: gyp info spawn args '--generator-output',
+.../node_modules/msgpackr-extract install: gyp info spawn args 'build',
+.../node_modules/msgpackr-extract install: gyp info spawn args '-Goutput_dir=.'
+.../node_modules/msgpackr-extract install: gyp info spawn args ]
+.../node_modules/msgpackr-extract install: /bin/sh: 1: gcc: not found
+.../node_modules/msgpackr-extract install: Traceback (most recent call last):
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/gyp_main.py", line 45, in <module>
+.../node_modules/msgpackr-extract install:     sys.exit(gyp.script_main())
+.../node_modules/msgpackr-extract install:              ^^^^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/__init__.py", line 688, in script_main
+.../node_modules/msgpackr-extract install:     return main(sys.argv[1:])
+.../node_modules/msgpackr-extract install:            ^^^^^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/__init__.py", line 680, in main
+.../node_modules/msgpackr-extract install:     return gyp_main(args)
+.../node_modules/msgpackr-extract install:            ^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/__init__.py", line 647, in gyp_main
+.../node_modules/msgpackr-extract install:     [generator, flat_list, targets, data] = Load(
+.../node_modules/msgpackr-extract install:                                             ^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/__init__.py", line 157, in Load
+.../node_modules/msgpackr-extract install:     result = gyp.input.Load(
+.../node_modules/msgpackr-extract install:              ^^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 2985, in Load
+.../node_modules/msgpackr-extract install:     LoadTargetBuildFile(
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 427, in LoadTargetBuildFile
+.../node_modules/msgpackr-extract install:     ProcessVariablesAndConditionsInDict(
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1399, in ProcessVariablesAndConditionsInDict
+.../node_modules/msgpackr-extract install:     ProcessVariablesAndConditionsInList(value, phase, variables, build_file)
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1412, in ProcessVariablesAndConditionsInList
+.../node_modules/msgpackr-extract install:     ProcessVariablesAndConditionsInDict(item, phase, variables, build_file)
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1373, in ProcessVariablesAndConditionsInDict
+.../node_modules/msgpackr-extract install:     ProcessConditionsInDict(the_dict, phase, variables, build_file)
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1244, in ProcessConditionsInDict
+.../node_modules/msgpackr-extract install:     ProcessVariablesAndConditionsInDict(
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1373, in ProcessVariablesAndConditionsInDict
+.../node_modules/msgpackr-extract install:     ProcessConditionsInDict(the_dict, phase, variables, build_file)
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1237, in ProcessConditionsInDict
+.../node_modules/msgpackr-extract install:     merge_dict = EvalCondition(
+.../node_modules/msgpackr-extract install:                  ^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1153, in EvalCondition
+.../node_modules/msgpackr-extract install:     result = EvalSingleCondition(
+.../node_modules/msgpackr-extract install:              ^^^^^^^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/gyp/pylib/gyp/input.py", line 1182, in EvalSingleCondition
+.../node_modules/msgpackr-extract install:     if eval(ast_code, env, variables):
+.../node_modules/msgpackr-extract install:        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.../node_modules/msgpackr-extract install:   File "<string>", line 1, in <module>
+.../node_modules/msgpackr-extract install: TypeError: '>=' not supported between instances of 'str' and 'int' while trying to load binding.gyp
+.../node_modules/msgpackr-extract install: gyp ERR! configure error 
+.../node_modules/msgpackr-extract install: gyp ERR! stack Error: `gyp` failed with exit code: 1
+.../node_modules/msgpackr-extract install: gyp ERR! stack at ChildProcess.<anonymous> (/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/lib/configure.js:297:18)
+.../node_modules/msgpackr-extract install: gyp ERR! stack at ChildProcess.emit (node:events:519:28)
+.../node_modules/msgpackr-extract install: gyp ERR! stack at ChildProcess._handle.onexit (node:internal/child_process:293:12)
+.../node_modules/msgpackr-extract install: gyp ERR! System Linux 6.8.0-117-generic
+.../node_modules/msgpackr-extract install: gyp ERR! command "/usr/local/bin/node" "/root/.local/share/pnpm/.tools/pnpm/9.1.0_tmp_16_0/node_modules/pnpm/dist/node_modules/node-gyp/bin/node-gyp.js" "rebuild"
+.../node_modules/msgpackr-extract install: gyp ERR! cwd /workspace/backend/node_modules/.pnpm/msgpackr-extract@3.0.3/node_modules/msgpackr-extract
+.../node_modules/msgpackr-extract install: gyp ERR! node -v v22.22.2
+.../node_modules/msgpackr-extract install: gyp ERR! node-gyp -v v10.1.0
+.../node_modules/msgpackr-extract install: gyp ERR! not ok 
+.../node_modules/msgpackr-extract install: Failed
+
+dependencies:
++ @fastify/cookie 11.0.2
++ @fastify/multipart 9.0.3
++ @fastify/static 8.1.1
++ @nestjs-labs/nestjs-ioredis 11.0.4
++ @nestjs-modules/mailer 2.0.2
++ @nestjs/axios 4.0.0
++ @nestjs/bull 11.0.2
++ @nestjs/cache-manager 3.0.1
++ @nestjs/common 11.0.13
++ @nestjs/config 4.0.2
++ @nestjs/core 11.0.13
++ @nestjs/event-emitter 3.0.1
++ @nestjs/jwt 11.0.0
++ @nestjs/passport 11.0.5
++ @nestjs/platform-fastify 11.0.13
++ @nestjs/platform-socket.io 11.0.13
++ @nestjs/schedule 5.0.1
++ @nestjs/swagger 11.1.1
++ @nestjs/terminus 11.0.0
++ @nestjs/throttler 6.4.0
++ @nestjs/typeorm 11.0.0
++ @nestjs/websockets 11.0.13
++ @socket.io/redis-adapter 8.3.0
++ @socket.io/redis-emitter 5.1.0
++ axios 1.8.4
++ bull 4.16.5
++ cache-manager 6.4.2
++ cache-manager-ioredis-yet 2.1.2
++ class-transformer 0.5.1
++ class-validator 0.14.1
++ cron 4.1.4
++ cron-parser 5.1.1
++ crypto-js 4.2.0
++ dayjs 1.11.13
++ dotenv 16.4.7
++ handlebars 4.7.8
++ helmet 8.1.0
++ ioredis 5.6.0
++ lodash 4.17.21
++ mysql2 3.14.0
++ nanoid 3.3.11
++ nestjs-cls 5.4.2
++ nodemailer 6.10.0
++ passport 0.7.0
++ passport-google-oauth20 2.0.0
++ passport-jwt 4.0.1
++ passport-local 1.0.0
++ qiniu 7.14.0
++ qs 6.14.0
++ reflect-metadata 0.2.2
++ rxjs 7.8.2
++ socket.io 4.8.1
++ stacktrace-js 2.0.2
++ svg-captcha 1.4.0
++ systeminformation 5.25.11
++ ts-node 10.9.2
++ typeorm 0.3.22
++ ua-parser-js 2.0.3
++ winston 3.17.0
++ winston-daily-rotate-file 5.0.0
+
+devDependencies:
++ @antfu/eslint-config 4.11.0
++ @compodoc/compodoc 1.1.26
++ @nestjs/cli 11.0.6
++ @nestjs/schematics 11.0.3
++ @nestjs/testing 11.0.13
++ @types/cache-manager 4.0.6
++ @types/jest 29.5.14
++ @types/lodash 4.17.16
++ @types/multer 1.4.12
++ @types/node 22.14.0
++ @types/passport-jwt 4.0.1
++ @types/qs 6.9.18
++ @types/supertest 6.0.3
++ @types/ua-parser-js 0.7.39
++ cross-env 7.0.3
++ eslint 9.24.0
++ jest 29.7.0
++ lint-staged 15.5.0
++ rimraf 6.0.1
++ simple-git-hooks 2.12.1
++ source-map-support 0.5.21
++ supertest 7.1.0
++ ts-jest 29.3.1
++ ts-loader 9.5.2
++ tsconfig-paths 4.2.0
++ tsx 4.19.3
++ typescript 5.8.3
+
+
+> nest-admin@2.0.0 postinstall /workspace/backend
+> npm run gen-env-types
+
+
+> nest-admin@2.0.0 gen-env-types
+> npx tsx scripts/genEnvTypes.ts || true
+
+成功生成 env.d.ts 文件
+Done in 7.6s
+Scope: all 5 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +1032
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 1032, reused 1032, downloaded 0, added 99
+Progress: resolved 1032, reused 1032, downloaded 0, added 204
+Progress: resolved 1032, reused 1032, downloaded 0, added 221
+Progress: resolved 1032, reused 1032, downloaded 0, added 284
+Progress: resolved 1032, reused 1032, downloaded 0, added 400
+Progress: resolved 1032, reused 1032, downloaded 0, added 473
+Progress: resolved 1032, reused 1032, downloaded 0, added 596
+Progress: resolved 1032, reused 1032, downloaded 0, added 756
+Progress: resolved 1032, reused 1032, downloaded 0, added 946
+Progress: resolved 1032, reused 1032, downloaded 0, added 1032, done
+
+dependencies:
++ @ant-design/icons-vue 7.0.1
++ @iconify/vue 5.0.4
++ @tinymce/tinymce-vue 6.3.0
++ @vueuse/core 15.0.0
++ ant-design-vue 4.2.6
++ axios 1.20.0
++ crypto-js 4.2.0
++ dayjs 1.11.23
++ echarts 6.1.0
++ file-saver 2.0.5
++ lodash-es 4.18.1
++ mitt 3.0.1
++ nprogress 1.0.0-1
++ pinia 4.1.0
++ pinia-plugin-persistedstate 4.7.1
++ qiniu-js 3.4.4
++ qs 6.16.1
++ sortablejs 1.15.7
++ tinymce 8.10.0
++ vue 3.5.44
++ vue-echarts 8.3.2
++ vue-i18n 11.4.16
++ vue-router 5.4.0
++ vue-types 7.0.1
++ vue-virtual-scroller 3.0.5
++ xlsx 0.18.5
+
+devDependencies:
++ @admin-pkg/components 0.0.5 <- packages/components
++ @admin-pkg/vite-plugin-http2-proxy 0.0.2 <- packages/vite-plugin-http2-proxy
++ @admin-pkg/vite-plugin-msw 0.0.9 <- packages/vite-plugin-msw
++ @admin-pkg/vite-plugin-tinymce-resource 0.0.5 <- packages/vite-plugin-tinymce-resource
++ @commitlint/cli 21.2.4
++ @commitlint/config-conventional 21.2.4
++ @faker-js/faker 10.6.0
++ @iconify-json/ant-design 1.2.5
++ @iconify-json/ep 1.2.2
++ @iconify/json 2.2.339
++ @types/crypto-js 4.2.2
++ @types/lodash-es 4.17.12
++ @types/node 22.20.5
++ @types/qs 6.14.0
++ @types/sortablejs 1.15.8
++ @umijs/openapi 1.14.1
++ @vitejs/plugin-vue 6.0.10
++ @vitejs/plugin-vue-jsx 5.1.6
++ @vue/tsconfig 0.9.1
++ commitizen 4.3.2
++ conventional-changelog-cli 5.0.0
++ core-js 3.42.0
++ cross-env 10.1.0
++ happy-dom 20.14.6
++ husky 9.1.7
++ less 4.9.1
++ lint-staged 17.6.0
++ msw 2.15.0
++ rimraf 6.1.3
++ typescript 6.0.3
++ unocss 66.12.0
++ unplugin-vue-components 32.1.0
++ vite <- @voidzero-dev/vite-plus-core 1.4.0
++ vite-plugin-mkcert 2.1.0
++ vite-plugin-svg-icons 2.0.1
++ vite-plugin-vue-devtools 8.2.1
++ vite-plus 1.4.0
++ vue-tsc 3.3.13
+
+. postinstall$ pnpm build:plugins
+. postinstall: > vue3-antdv-admin@2.0.0 build:plugins /workspace/frontend
+. postinstall: > pnpm --filter @admin-pkg/vite-plugin-http2-proxy --filter @admin-pkg/vite-plugin-tinymce-resource --filter @admin-pkg/vite-plugin-msw run build
+. postinstall: Scope: 3 of 5 workspace projects
+. postinstall: packages/vite-plugin-http2-proxy build$ tsc
+. postinstall: packages/vite-plugin-tinymce-resource build$ tsc
+. postinstall: packages/vite-plugin-msw build$ rimraf dist && vp pack
+. postinstall: packages/vite-plugin-tinymce-resource build: Done
+. postinstall: packages/vite-plugin-http2-proxy build: Done
+. postinstall: packages/vite-plugin-msw build: ℹ entry: src/index.ts
+. postinstall: packages/vite-plugin-msw build: ℹ tsconfig: tsconfig.json
+. postinstall: packages/vite-plugin-msw build: ℹ entry: src/browser/index.ts
+. postinstall: packages/vite-plugin-msw build: ℹ tsconfig: tsconfig.json
+. postinstall: packages/vite-plugin-msw build: ℹ entry: src/mockServiceWorker.js
+. postinstall: packages/vite-plugin-msw build: ℹ tsconfig: tsconfig.json
+. postinstall: packages/vite-plugin-msw build: ℹ Build start
+. postinstall: packages/vite-plugin-msw build: ℹ dist/index.js      4.20 kB │ gzip: 1.71 kB
+. postinstall: packages/vite-plugin-msw build: ℹ dist/index.js.map  9.00 kB │ gzip: 3.14 kB
+. postinstall: packages/vite-plugin-msw build: ℹ dist/index.d.ts    0.38 kB │ gzip: 0.24 kB
+. postinstall: packages/vite-plugin-msw build: ℹ 3 files, total: 13.58 kB
+. postinstall: packages/vite-plugin-msw build: ✔ Build complete in 2054ms
+. postinstall: packages/vite-plugin-msw build: ℹ dist/mockServiceWorker.js  6.41 kB │ gzip: 2.18 kB
+. postinstall: packages/vite-plugin-msw build: ℹ 1 files, total: 6.41 kB
+. postinstall: packages/vite-plugin-msw build: ℹ dist/browser/index.js    1.48 kB │ gzip: 0.69 kB
+. postinstall: packages/vite-plugin-msw build: ℹ dist/browser/index.d.ts  0.21 kB │ gzip: 0.17 kB
+. postinstall: packages/vite-plugin-msw build: ℹ 2 files, total: 1.70 kB
+. postinstall: packages/vite-plugin-msw build: ✔ Build complete in 2065ms
+. postinstall: packages/vite-plugin-msw build: ✔ Build complete in 2065ms
+. postinstall: packages/vite-plugin-msw build: Done
+. postinstall: Done
+. prepare$ husky
+. prepare: .git can't be found
+. prepare: Done
+Done in 17.5s using pnpm v10.10.0
+[bootstrap] 已生成 backend/.env.development
+[bootstrap] 已生成 frontend/.env.development.local
+
+> nest-admin@2.0.0 prebuild /workspace/backend
+> rimraf dist
+
+
+> nest-admin@2.0.0 build /workspace/backend
+> nest build
+
+
+> nest-admin@2.0.0 migration:run /workspace/backend
+> npm run typeorm -- migration:run
+
+
+> nest-admin@2.0.0 typeorm
+> cross-env NODE_ENV=development typeorm-ts-node-esm -d ./dist/config/database.config.js migration:run
+
+0 migrations are already loaded in the database.
+4 migrations were found in the source code.
+4 migrations are new migrations must be executed.
+ Navicat Premium Data Transfer
+
+ Source Server         : nest-admin
+ Source Server Type    : MySQL
+ Source Server Version : 80030 (8.0.30)
+ Source Host           : localhost:13307
+ Source Schema         : nest_admin
+
+ Target Server Type    : MySQL
+ Target Server Version : 80030 (8.0.30)
+ File Encoding         : 65001
+
+ Date: 28/02/2024 22:35:41
+*/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Migration InitData1707996695540 has been executed successfully.
+Migration UpdateTable2001717007831711 has been executed successfully.
+Migration ResTicketSchema1795737600000 has been executed successfully.
+Migration ResTicketSeed1795737600001 has been executed successfully.
+
+> nest-admin@2.0.0 seed:demo /workspace/backend
+> tsx scripts/seed-demo.ts
+
+[seed:demo] 已写入演示部门与账号（统一口令 Qy123456，仅限本机）：
+┌─────────┬───────────┬──────────┬────────┬───────────┐
+│ (index) │ username  │ nickname │ deptId │ roleIds   │
+├─────────┼───────────┼──────────┼────────┼───────────┤
+│ 0       │ 'a_emp1'  │ '张三'   │ 101    │ '100'     │
+│ 1       │ 'a_emp2'  │ '李四'   │ 101    │ '100'     │
+│ 2       │ 'a_mgr'   │ '王经理' │ 101    │ '100/101' │
+│ 3       │ 'b_emp1'  │ '赵六'   │ 102    │ '100'     │
+│ 4       │ 'b_mgr'   │ '钱经理' │ 102    │ '100/101' │
+│ 5       │ 'auditor' │ '孙审计' │ 100    │ '102'     │
+└─────────┴───────────┴──────────┴────────┴───────────┘
+[devenv] core.hooksPath -> devenv/git-hooks
+ Container qiyegd-redis-1 Running 
+ Container qiyegd-mysql-1 Running 
+ Container qiyegd-worker-1 Creating 
+ Container qiyegd-api-1 Creating 
+ Container qiyegd-worker-1 Created 
+ Container qiyegd-api-1 Created 
+ Container qiyegd-web-1 Creating 
+ Container qiyegd-web-1 Created 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-redis-1 Waiting 
+ Container qiyegd-mysql-1 Waiting 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-mysql-1 Healthy 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-redis-1 Healthy 
+ Container qiyegd-api-1 Starting 
+ Container qiyegd-worker-1 Starting 
+ Container qiyegd-api-1 Started 
+ Container qiyegd-web-1 Starting 
+ Container qiyegd-worker-1 Started 
+ Container qiyegd-web-1 Started 
+[devenv] 完成：前端 http://127.0.0.1:8088 ，API http://127.0.0.1:7001/api ，Swagger http://127.0.0.1:7001/api-docs
+== setup exit=0 elapsed=60s end 2026-11-27 04:36:24 -0800

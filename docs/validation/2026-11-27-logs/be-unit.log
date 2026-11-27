@@ -1,0 +1,21 @@
+
+> nest-admin@2.0.0 test /workspace/backend
+> jest
+
+PASS src/modules/resource-ticket/domain/allowed-actions.spec.ts (6.036 s)
+PASS src/modules/system/task/task.util.spec.ts (6.111 s)
+PASS src/modules/resource-ticket/domain/ticket-state-machine.spec.ts
+PASS src/modules/resource-ticket/domain/ticket-scope.spec.ts
+PASS src/global/env.spec.ts
+PASS src/modules/user/demo-admin.util.spec.ts
+PASS src/modules/resource-ticket/domain/retry-policy.spec.ts
+PASS src/modules/resource-ticket/domain/csv.spec.ts
+PASS src/modules/resource-ticket/domain/request-hash.spec.ts
+PASS src/config/security.config.spec.ts
+PASS src/modules/user/user.service.spec.ts (8.519 s)
+
+Test Suites: 11 passed, 11 total
+Tests:       134 passed, 134 total
+Snapshots:   0 total
+Time:        8.8 s
+Ran all test suites.

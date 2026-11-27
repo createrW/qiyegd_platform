@@ -1,0 +1,50 @@
+
+> nest-admin@2.0.0 lint /workspace/backend
+> eslint .
+
+
+/workspace/backend/scripts/resetScheduler.ts
+  7:7  error  Top-level functions should be declared with function keyword  antfu/top-level-function
+
+/workspace/backend/src/common/decorators/http.decorator.ts
+  21:35  error  Extra semicolon  style/semi
+
+/workspace/backend/src/common/model/response.model.ts
+  9:32  error  A space is required after ','  style/comma-spacing
+
+/workspace/backend/src/modules/system/log/services/login-log.service.ts
+  6:8   error  A space is required after '{'   style/object-curly-spacing
+  6:17  error  A space is required before '}'  style/object-curly-spacing
+
+/workspace/backend/src/modules/system/task/task.dto.ts
+  18:51  error  Extra semicolon  style/semi
+
+/workspace/backend/src/shared/database/typeorm-logger.ts
+  15:1  error  Expected indentation of 8 spaces  style/indent-binary-ops
+  33:1  error  Expected indentation of 8 spaces  style/indent-binary-ops
+  48:1  error  Expected indentation of 8 spaces  style/indent-binary-ops
+
+/workspace/backend/src/shared/helper/helper.module.ts
+  1:26  error  Prefer using a top-level type-only import instead of inline type specifiers  import/consistent-type-specifier-style
+
+/workspace/backend/src/shared/mailer/mailer.module.ts
+  5:1  error  Expected "@nestjs-modules/mailer" to come before "@nestjs/config"  perfectionist/sort-imports
+
+/workspace/backend/src/shared/mailer/mailer.service.ts
+  3:1  error  Expected "@nestjs-modules/mailer" to come before "@nestjs/common"  perfectionist/sort-imports
+
+/workspace/backend/src/shared/redis/subpub.service.ts
+  4:1  error  Expected "./redis-subpub" to come before "./redis.constant"  perfectionist/sort-imports
+
+/workspace/backend/src/utils/ip.util.ts
+  38:1  error  Expected indentation of 6 spaces  style/indent-binary-ops
+
+/workspace/backend/src/utils/tool.util.ts
+  45:14  error  Top-level functions should be declared with function keyword  antfu/top-level-function
+  55:1   error  Expected indentation of 6 spaces                              style/indent-binary-ops
+  58:1   error  Expected indentation of 6 spaces                              style/indent-binary-ops
+
+✖ 17 problems (17 errors, 0 warnings)
+  17 errors and 0 warnings potentially fixable with the `--fix` option.
+
+ ELIFECYCLE  Command failed with exit code 1.

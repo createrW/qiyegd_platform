@@ -1,0 +1,8 @@
+
+> nest-admin@2.0.0 prebuild /workspace/backend
+> rimraf dist
+
+
+> nest-admin@2.0.0 build /workspace/backend
+> nest build
+

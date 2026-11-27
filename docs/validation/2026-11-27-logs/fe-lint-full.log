@@ -1,0 +1,787 @@
+
+> vue3-antdv-admin@2.0.0 lint /workspace/frontend
+> vp lint
+
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/draggable-modal/index.vue:115:9]
+ 114 | 
+ 115 |         iL <= 0 && (iL = 0);
+     :         ^^^^^^^^^^^^^^^^^^^^
+ 116 |         iT <= 0 && (iT = 0);
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/draggable-modal/index.vue:116:9]
+ 115 |         iL <= 0 && (iL = 0);
+ 116 |         iT <= 0 && (iT = 0);
+     :         ^^^^^^^^^^^^^^^^^^^^
+ 117 |         iL >= maxL && (iL = maxL);
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/draggable-modal/index.vue:117:9]
+ 116 |         iT <= 0 && (iT = 0);
+ 117 |         iL >= maxL && (iL = maxL);
+     :         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 118 |         iT >= maxT && (iT = maxT);
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/draggable-modal/index.vue:118:9]
+ 117 |         iL >= maxL && (iL = maxL);
+ 118 |         iT >= maxT && (iT = maxT);
+     :         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 119 | 
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/draggable-modal/index.vue:142:7]
+ 141 |       const headerEl = modalEl.querySelector<HTMLDivElement>('.ant-modal-header');
+ 142 |       headerEl && registerDragTitle(modalEl, headerEl);
+     :       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 143 | 
+     `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/utils/Export2Excel.ts:30:41]
+ 29 |       let cellValue = cell.innerText;
+ 30 |       if (cellValue !== '' && cellValue == +cellValue) cellValue = +cellValue;
+    :                                         ^^
+ 31 | 
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+    ,-[src/utils/Export2Excel.ts:89:21]
+ 88 |   };
+ 89 |   for (let R = 0; R != data.length; ++R) {
+    :                     ^^
+ 90 |     for (let C = 0; C != data[R].length; ++C) {
+    `----
+  help: Prefer !== operator
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+    ,-[src/utils/Export2Excel.ts:90:23]
+ 89 |   for (let R = 0; R != data.length; ++R) {
+ 90 |     for (let C = 0; C != data[R].length; ++C) {
+    :                       ^^
+ 91 |       if (range.s.r > R) range.s.r = R;
+    `----
+  help: Prefer !== operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+     ,-[src/utils/Export2Excel.ts:100:18]
+  99 |       };
+ 100 |       if (cell.v == null) continue;
+     :                  ^^
+ 101 |       const cellRef = utils.encode_cell({
+     `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+     ,-[src/utils/Export2Excel.ts:124:21]
+ 123 |   const view = new Uint8Array(buf);
+ 124 |   for (let i = 0; i != s.length; ++i) view[i] = s.charCodeAt(i) & 0xff;
+     :                     ^^
+ 125 |   return buf;
+     `----
+  help: Prefer !== operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+     ,-[src/utils/Export2Excel.ts:196:17]
+ 195 |         /*先判断是否为null/undefined*/
+ 196 |         if (val == null) {
+     :                 ^^
+ 197 |           return {
+     `----
+  help: Prefer === operator
+
+  x eslint(no-unused-vars): Parameter '_' is declared but never used.
+    ,-[src/utils/downloadFile.ts:71:21]
+ 70 |       img.src = url;
+ 71 |       img.onload = (_) => {
+    :                     |
+    :                     `-- '_' is declared here
+ 72 |         canvas.width = img.width;
+    `----
+  help: Consider removing this parameter.
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/utils/downloadFile.ts:42:40]
+ 41 |   // 是否同源
+ 42 |   const isSameHost = new URL(url).host == location.host;
+    :                                        ^^
+ 43 |   return new Promise<boolean>((resolve, reject) => {
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+    ,-[src/views/dashboard/welcome/index.vue:46:71]
+ 45 |       距离电池充满需要:
+ 46 |         Number.isFinite(battery.chargingTime) && battery.chargingTime != 0
+    :                                                                       ^^
+ 47 |           ? calcDischargingTime.value
+    `----
+  help: Prefer !== operator
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+    ,-[src/views/dashboard/welcome/index.vue:50:77]
+ 49 |       剩余可使用时间:
+ 50 |         Number.isFinite(battery.dischargingTime) && battery.dischargingTime != 0
+    :                                                                             ^^
+ 51 |           ? calcDischargingTime.value
+    `----
+  help: Prefer !== operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/views/system/menu/index.vue:55:11]
+ 54 |           console.log('新增/编辑菜单', values);
+ 55 |           record.id && (values.menuId = record.id);
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 56 |           if (Array.isArray(values.component)) {
+    `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/utils/common.ts:53:28]
+ 52 |   try {
+ 53 |     return btoa(atob(str)) == str;
+    :                            ^^
+ 54 |   } catch (err) {
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/utils/common.ts:96:34]
+ 95 |   return items
+ 96 |     .filter((item) => item[link] == id)
+    :                                  ^^
+ 97 |     .map((item) => ({
+    `----
+  help: Prefer === operator
+
+  x unicorn(prefer-string-starts-ends-with): Prefer String#endsWith over a regex with a dollar sign.
+    ,-[src/utils/urlUtils.ts:18:7]
+ 17 |   parameters = parameters.replace(/&$/, '');
+ 18 |   if (/\?$/.test(baseUrl)) {
+    :       ^^^^^^^^^^
+ 19 |     url = baseUrl + parameters;
+    `----
+  help: Replace `/\?$/.test(baseUrl)` with `baseUrl.endsWith('?')`.
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/router/router-guards.ts:112:7]
+ 111 |       const fromCompName = getComponentName(from);
+ 112 |       fromCompName && keepAliveStore.remove(fromCompName);
+     :       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 113 |     }
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/store/modules/keepAlive.ts:16:9]
+ 15 |       if (typeof name === 'string') {
+ 16 |         !this.list.includes(name) && this.list.push(name)
+    :         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 17 |       }
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/store/modules/keepAlive.ts:20:11]
+ 19 |         name.map((v) => {
+ 20 |           v && !this.list.includes(v) && this.list.push(v)
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 21 |         })
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/views/netdisk/components/file-operate-button-list.vue:118:7]
+ 117 |     if (mode) {
+ 118 |       copyMode.value && (copyMode.value = false);
+     :       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 119 |       recordFileList();
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/views/netdisk/components/file-operate-button-list.vue:125:7]
+ 124 |     if (mode) {
+ 125 |       cutMode.value && (cutMode.value = false);
+     :       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 126 |       recordFileList();
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/views/system/monitor/online/index.vue:95:5]
+ 94 |   watch(realTimeUpdate, (val) => {
+ 95 |     val && handleReload();
+    :     ^^^^^^^^^^^^^^^^^^^^^^
+ 96 |   });
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/store/modules/dict.ts:44:5]
+ 43 |   const showDictLabel = (dictType: DictType, code: any) => {
+ 44 |     dictData[dictType];
+    :     ^^^^^^^^^^^^^^^^^^^
+ 45 |     return dictValueLabelMap.value.get(dictType)?.get(code) || '';
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/store/modules/tabsView.ts:49:11]
+ 48 |           const componentName = routes.find((n) => n.name === curr.name)?.components?.default?.name;
+ 49 |           componentName && prev.push(componentName);
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 50 |         }
+    `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/store/modules/tabsView.ts:71:68]
+ 70 |       }
+ 71 |       const isExists = tabsList.value.some((item) => item.fullPath == route.fullPath);
+    :                                                                    ^^
+ 72 |       if (!isExists) {
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/store/modules/tabsView.ts:79:70]
+ 78 |     const closeLeftTabs = (route: RouteLocationNormalizedLoaded) => {
+ 79 |       const index = tabsList.value.findIndex((item) => item.fullPath == route.fullPath);
+    :                                                                      ^^
+ 80 |       delCompFromClosedTabs(tabsList.value.splice(0, index));
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/store/modules/tabsView.ts:84:70]
+ 83 |     const closeRightTabs = (route: RouteLocationNormalizedLoaded) => {
+ 84 |       const index = tabsList.value.findIndex((item) => item.fullPath == route.fullPath);
+    :                                                                      ^^
+ 85 |       delCompFromClosedTabs(tabsList.value.splice(index + 1));
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/store/modules/tabsView.ts:98:70]
+ 97 |     const closeCurrentTab = (route: RouteLocationNormalizedLoaded) => {
+ 98 |       const index = tabsList.value.findIndex((item) => item.fullPath == route.fullPath);
+    :                                                                      ^^
+ 99 |       const isDelCurrentTab = Object.is(getCurrentTab.value, tabsList.value[index]);
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/permission/index.ts:28:17]
+ 27 | 
+ 28 |     if (bindVal == undefined) return;
+    :                 ^^
+ 29 | 
+    `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/views/system/role/index.vue:56:11]
+ 55 |         onFinish: async (values) => {
+ 56 |           record.id && (values.roleId = record.id);
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 57 |           const menusRef = formRef?.compRefMap.get('menuIds')!;
+    `----
+  help: Consider using this expression or removing it
+
+  x typescript(no-non-null-asserted-optional-chain): Optional chain expressions can return undefined by design: using a non-null assertion is unsafe and wrong.
+    ,-[src/views/system/role/index.vue:57:62]
+ 56 |           record.id && (values.roleId = record.id);
+ 57 |           const menusRef = formRef?.compRefMap.get('menuIds')!;
+    :                                   |                          |
+    :                                   |                          `-- non-null assertion made after optional chain
+    :                                   `-- optional chain used
+ 58 |           const params = {
+    `----
+  help: Remove the non-null assertion.
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/basic/context-menu/src/createContextMenu.ts:17:3]
+ 16 | 
+ 17 |   event && event?.preventDefault();
+    :   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 18 | 
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/basic/context-menu/src/createContextMenu.ts:54:11]
+ 53 |         try {
+ 54 |           dom && body.removeChild(dom);
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 55 |         } catch (error) {
+    `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/views/login/index.vue:82:25]
+ 81 |     const { username, password, verifyCode } = loginFormModel.value;
+ 82 |     if (username.trim() == '' || password.trim() == '') {
+    :                         ^^
+ 83 |       return message.warning('用户名或密码不能为空！');
+    `----
+  help: Prefer === operator
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/views/login/index.vue:82:50]
+ 81 |     const { username, password, verifyCode } = loginFormModel.value;
+ 82 |     if (username.trim() == '' || password.trim() == '') {
+    :                                                  ^^
+ 83 |       return message.warning('用户名或密码不能为空！');
+    `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/basic/locale-picker/index.vue:51:5]
+ 50 |     selectedKeys.value = [lang as string];
+ 51 |     props.reload && location.reload();
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 52 |   }
+    `----
+  help: Consider using this expression or removing it
+
+  x typescript(no-wrapper-object-types): Do not use wrapper object types.
+    ,-[src/components/basic/excel/src/ImportExcel.vue:39:30]
+ 38 |       const inputRef = ref<HTMLInputElement | null>(null);
+ 39 |       const loadingRef = ref<Boolean>(false);
+    :                              ^^^^^^^
+ 40 | 
+    `----
+  help: Replace `Boolean` with `boolean`.
+  note: `Boolean` is a boxed object type, not a primitive. Boxed types have object semantics (identity/truthiness) that can be surprising. Use `boolean` for values, and in `extends`/`implements` use an interface/object shape instead.
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/basic/excel/src/ImportExcel.vue:153:9]
+ 152 |         const inputRefDom = unref(inputRef);
+ 153 |         inputRefDom && inputRefDom.click();
+     :         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 154 |       }
+     `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/layout/tabs/tabs-view.vue:78:16]
+ 77 |   const editTabItem = (targetKey: string, action: string) => {
+ 78 |     if (action == 'remove') {
+    :                ^^
+ 79 |       itemRefs[targetKey]?.removeTab();
+    `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/layout/tabs/tabs-view.vue:84:5]
+ 83 |   const changePage = (key) => {
+ 84 |     Object.is(route.fullPath, key) || router.push(key);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 85 |   };
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/basic/split-panel/index.vue:28:5]
+ 27 |   const onDrag = throttle(function (e: MouseEvent) {
+ 28 |     scalable.value && (scalable.value.style.width = `${startWidth + e.clientX - startX}px`);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 29 |   }, 20);
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/basic/split-panel/index.vue:41:5]
+ 40 |     startX = e.clientX;
+ 41 |     scalable.value && (startWidth = parseInt(window.getComputedStyle(scalable.value).width, 10));
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 42 | 
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/layout/tabs/tabs-operator.vue:72:5]
+ 71 |     tabsViewStore.closeLeftTabs(props.tabItem);
+ 72 |     !isCurrentRoute(props.tabItem) && router.replace(props.tabItem.fullPath);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 73 |   };
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/layout/tabs/tabs-operator.vue:79:5]
+ 78 |     tabsViewStore.closeRightTabs(props.tabItem);
+ 79 |     !isCurrentRoute(props.tabItem) && router.replace(props.tabItem.fullPath);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 80 |   };
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/layout/tabs/tabs-operator.vue:86:5]
+ 85 |     tabsViewStore.closeOtherTabs(props.tabItem);
+ 86 |     !isCurrentRoute(props.tabItem) && router.replace(props.tabItem.fullPath);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 87 |   };
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/views/demos/form/dynamic-form/form-schema.ts:108:11]
+ 107 |         requestAnimationFrame(() => {
+ 108 |           e ? formInstance?.validateFields() : formInstance?.clearValidate();
+     :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 109 |         });
+     `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-vars): Parameter '_' is declared but never used.
+     ,-[src/components/core/schema-form/src/hooks/useFormMethods.ts:107:44]
+ 106 |     // console.log('formModel', formModel);
+ 107 |     await validateFields(validKeys).catch((_) => {});
+     :                                            |
+     :                                            `-- '_' is declared here
+ 108 |   }
+     `----
+  help: Consider removing this parameter.
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/schema-form/src/hooks/useFormMethods.ts:130:7]
+ 129 |     if (!prefixField || index === -1 || first) {
+ 130 |       first ? schemaList.unshift(schemaItem) : schemaList.push(schemaItem);
+     :       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 131 |       formPropsRef.value.schemas = schemaList;
+     `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+     ,-[src/components/core/schema-form/src/hooks/useFormMethods.ts:241:24]
+ 240 |       if (
+ 241 |         item.component != 'Divider' &&
+     :                        ^^
+ 242 |         Reflect.has(item, 'field') &&
+     `----
+  help: Prefer !== operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/components/core/schema-form/src/hooks/useFormMethods.ts:265:5]
+ 264 |     emit('reset', formModel);
+ 265 |     submitOnReset && handleSubmit();
+     :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 266 |     setTimeout(clearValidate);
+     `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+     ,-[src/components/core/schema-form/src/hooks/useFormMethods.ts:381:68]
+ 380 |       const target: HTMLElement = e.target as HTMLElement;
+ 381 |       if (target && target.tagName && target.tagName.toUpperCase() == 'INPUT') {
+     :                                                                    ^^
+ 382 |         handleSubmit(e);
+     `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+     ,-[src/views/demos/form/use-form/form-schema.ts:107:11]
+ 106 |         requestAnimationFrame(() => {
+ 107 |           e ? formInstance?.validateFields() : formInstance?.clearValidate();
+     :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 108 |         });
+     `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[mocks/demo/hero/index.ts:33:57]
+ 32 | 
+ 33 |     const result = heroLoLListJson.find((n) => n.heroId == id);
+    :                                                         ^^
+ 34 | 
+    `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/core/schema-form/src/components/ApiSelect.vue:90:5]
+ 89 |   watchEffect(() => {
+ 90 |     props.immediate && !props.alwaysLoad && fetch();
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 91 |   });
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/components/core/schema-form/src/components/ApiSelect.vue:96:7]
+ 95 |     () => {
+ 96 |       !unref(isFirstLoad) && fetch();
+    :       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 97 |     },
+    `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+     ,-[src/views/demos/tables/search-table/columns.tsx:169:35]
+ 168 |       <Spin spinning={dictPending['sell_status']} size="small">
+ 169 |         <Tag color={record.status == 1 ? 'red' : 'default'}>
+     :                                   ^^
+ 170 |           {showDictLabel('sell_status', record.status)}
+     `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useEventListener.ts:43:11]
+ 42 |         if (v) {
+ 43 |           !unref(isAddRef) && addEventListener(v);
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 44 |           cleanUp(() => {
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useEventListener.ts:45:13]
+ 44 |           cleanUp(() => {
+ 45 |             autoRemove && removeEventListener(v);
+    :             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 46 |           });
+    `----
+  help: Consider using this expression or removing it
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+     ,-[src/views/demos/tables/edit-row-table/columns.tsx:181:33]
+ 180 |     customRender: ({ record }) => (
+ 181 |       <Tag color={record.status == 1 ? 'red' : 'default'}>
+     :                                 ^^
+ 182 |         {['已售罄', '热卖中'][record.status]}
+     `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useScroll.ts:49:11]
+ 48 |           refX.value = refY.value = 0;
+ 49 |           el && el.removeEventListener('scroll', handler);
+    :           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 50 |         });
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useScroll.ts:57:5]
+ 56 |   onUnmounted(() => {
+ 57 |     refEl.value && refEl.value.removeEventListener('scroll', handler);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 58 |   });
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useScroll.ts:61:5]
+ 60 |   function stop() {
+ 61 |     stopWatch && stopWatch();
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^
+ 62 |   }
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useIntersectionObserver.ts:32:5]
+ 31 | 
+ 32 |     current && observer.value.observe(current);
+    :     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 33 | 
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/event/useIntersectionObserver.ts:37:9]
+ 36 |         observer.value.disconnect();
+ 37 |         target.value && observer.value.unobserve(target.value);
+    :         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 38 |       }
+    `----
+  help: Consider using this expression or removing it
+
+  x unicorn(no-empty-file): Empty files are not allowed.
+   ,-[types/polyfill.d.ts:1:1]
+ 1 | // 此文件用于声明 typescript 尚未支持的 ES 提案中的新特性的类型
+   : ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   `----
+  help: Delete this file or add some code to it.
+
+  ! eslint(eqeqeq): Expected === and instead saw ==
+    ,-[src/hooks/useOnline.ts:10:31]
+  9 |   const showStatus = (val) => {
+ 10 |     online.value = typeof val == 'boolean' ? val : val.target.online;
+    :                               ^^
+ 11 |   };
+    `----
+  help: Prefer === operator
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/useOnline.ts:14:3]
+ 13 |   // 在页面加载后，设置正确的网络状态
+ 14 |   navigator.onLine ? showStatus(true) : showStatus(false);
+    :   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 15 | 
+    `----
+  help: Consider using this expression or removing it
+
+  x eslint(no-unused-expressions): Expected expression to be used
+    ,-[src/hooks/useModal/modal.tsx:53:9]
+ 52 |       (val) => {
+ 53 |         Object.is(val, false) && props.closeModal?.();
+    :         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ 54 |       },
+    `----
+  help: Consider using this expression or removing it
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:18:3]
+ 17 |   // vue
+ 18 |   declare type PropType<T> = VuePropType<T>;
+    :   ^^^^^^^
+ 19 |   declare type VueNode = VNodeChild | JSX.Element;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:19:3]
+ 18 |   declare type PropType<T> = VuePropType<T>;
+ 19 |   declare type VueNode = VNodeChild | JSX.Element;
+    :   ^^^^^^^
+ 20 | 
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:27:3]
+ 26 |   };
+ 27 |   declare type Nullable<T> = T | null;
+    :   ^^^^^^^
+ 28 |   declare type NonNullable<T> = T extends null | undefined ? never : T;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:28:3]
+ 27 |   declare type Nullable<T> = T | null;
+ 28 |   declare type NonNullable<T> = T extends null | undefined ? never : T;
+    :   ^^^^^^^
+ 29 |   declare type Recordable<T = any> = Record<string, T>;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:29:3]
+ 28 |   declare type NonNullable<T> = T extends null | undefined ? never : T;
+ 29 |   declare type Recordable<T = any> = Record<string, T>;
+    :   ^^^^^^^
+ 30 |   declare type Objectable<T extends object> = {
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:30:3]
+ 29 |   declare type Recordable<T = any> = Record<string, T>;
+ 30 |   declare type Objectable<T extends object> = {
+    :   ^^^^^^^
+ 31 |     [P in keyof T]: T[P];
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:33:3]
+ 32 |   } & Recordable;
+ 33 |   declare type Key = string | number;
+    :   ^^^^^^^
+ 34 |   declare type ReadonlyRecordable<T = any> = {
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:34:3]
+ 33 |   declare type Key = string | number;
+ 34 |   declare type ReadonlyRecordable<T = any> = {
+    :   ^^^^^^^
+ 35 |     readonly [key: string]: T;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:37:3]
+ 36 |   };
+ 37 |   declare type Indexable<T = any> = {
+    :   ^^^^^^^
+ 38 |     [key: string]: T;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:40:3]
+ 39 |   };
+ 40 |   declare type DeepPartial<T> = {
+    :   ^^^^^^^
+ 41 |     [P in keyof T]?: DeepPartial<T[P]>;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:44:3]
+ 43 | 
+ 44 |   declare type TimeoutHandle = ReturnType<typeof setTimeout>;
+    :   ^^^^^^^
+ 45 |   declare type IntervalHandle = ReturnType<typeof setInterval>;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:45:3]
+ 44 |   declare type TimeoutHandle = ReturnType<typeof setTimeout>;
+ 45 |   declare type IntervalHandle = ReturnType<typeof setInterval>;
+    :   ^^^^^^^
+ 46 | 
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:47:3]
+ 46 | 
+ 47 |   declare interface ChangeEvent extends Event {
+    :   ^^^^^^^
+ 48 |     target: HTMLInputElement;
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:51:3]
+ 50 | 
+ 51 |   declare interface WheelEvent {
+    :   ^^^^^^^
+ 52 |     path?: EventTarget[];
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:54:3]
+ 53 |   }
+ 54 |   declare function parseInt(s: string | number, radix?: number): number;
+    :   ^^^^^^^
+ 55 | 
+    `----
+
+  x TS(1038): A 'declare' modifier cannot be used in an already ambient context.
+    ,-[types/global.d.ts:56:3]
+ 55 | 
+ 56 |   declare function parseFloat(string: string | number): number;
+    :   ^^^^^^^
+ 57 | 
+    `----
+
+  ! eslint(eqeqeq): Expected !== and instead saw !=
+    ,-[src/components/core/dynamic-table/src/hooks/useScroll.ts:23:17]
+ 22 | 
+ 23 |   while (parent != null && (!stopElement || parent !== stopElement)) {
+    :                 ^^
+ 24 |     top += parent.offsetTop;
+    `----
+  help: Prefer !== operator
+
+Found 26 warnings and 62 errors.
+Finished in 1.3s on 368 files with 97 rules using 4 threads.
+ ELIFECYCLE  Command failed with exit code 1.

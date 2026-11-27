@@ -1,0 +1,3 @@
+note: You are running `vp lint` as a Vite+ built-in command. If you meant to run the lint npm script, use `vpr lint` instead.
+Found 0 warnings and 0 errors.
+Finished in 565ms on 19 files with 97 rules using 4 threads.

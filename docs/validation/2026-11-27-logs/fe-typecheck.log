@@ -1,0 +1,4 @@
+
+> vue3-antdv-admin@2.0.0 typecheck /workspace/frontend
+> vue-tsc --noEmit --pretty false
+
