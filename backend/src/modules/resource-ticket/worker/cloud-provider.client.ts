@@ -78,10 +78,12 @@ export class CloudProviderClient extends CloudProvider {
     }
 
     const { status, data } = response
+    const detail = errorMessageOf(data)
+    const suffix = detail ? `：${detail}` : ''
     if (status >= 500)
-      throw new ProviderError(ProviderErrorCode.UNAVAILABLE, `开通接口暂不可用（HTTP ${status}）${errorMessageOf(data) ? `：${errorMessageOf(data)}` : ''}`)
+      throw new ProviderError(ProviderErrorCode.UNAVAILABLE, `开通接口暂不可用（HTTP ${status}）${suffix}`)
     if (status < 200 || status >= 300)
-      throw new ProviderError(ProviderErrorCode.REJECTED, `开通接口拒绝请求（HTTP ${status}）${errorMessageOf(data) ? `：${errorMessageOf(data)}` : ''}`)
+      throw new ProviderError(ProviderErrorCode.REJECTED, `开通接口拒绝请求（HTTP ${status}）${suffix}`)
 
     const body = data as Partial<ProvisionedInstance> | undefined
     if (!body || typeof body.instanceId !== 'string' || !body.instanceId || typeof body.privateIp !== 'string' || !body.privateIp)

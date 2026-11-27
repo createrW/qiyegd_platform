@@ -53,8 +53,4 @@ export class ProvisionQueueService {
     await this.enqueue(executionId, attempts)
     return { action: 'requeued', previousState }
   }
-
-  get rawQueue(): Queue<ProvisionJobData> {
-    return this.queue
-  }
 }

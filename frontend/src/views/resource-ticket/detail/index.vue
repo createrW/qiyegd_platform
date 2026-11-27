@@ -87,7 +87,7 @@
                 <a-descriptions-item label="规格">{{ specLabel(ticket!.spec) }}</a-descriptions-item>
                 <a-descriptions-item label="镜像">{{ osImageLabel(ticket!.osImage) }}</a-descriptions-item>
                 <a-descriptions-item label="使用天数">{{ ticket!.durationDays }} 天</a-descriptions-item>
-                <a-descriptions-item label="提交时间">{{ formatTime(ticket!.submittedAt) }}</a-descriptions-item>
+                <a-descriptions-item label="提交时间">{{ formatTimeOrDash(ticket!.submittedAt) }}</a-descriptions-item>
                 <a-descriptions-item label="用途说明" :span="2">
                   <span class="whitespace-pre-wrap break-all">{{ ticket!.purpose }}</span>
                 </a-descriptions-item>
@@ -101,7 +101,7 @@
                   <span data-testid="instance-id">{{ ticket!.instanceId }}</span>
                 </a-descriptions-item>
                 <a-descriptions-item label="内网 IP">{{ ticket!.instanceIp }}</a-descriptions-item>
-                <a-descriptions-item label="完成时间">{{ formatTime(ticket!.finishedAt) }}</a-descriptions-item>
+                <a-descriptions-item label="完成时间">{{ formatTimeOrDash(ticket!.finishedAt) }}</a-descriptions-item>
               </a-descriptions>
               <a-empty v-else :image="simpleImage" description="尚未开通" />
             </a-card>
@@ -114,7 +114,7 @@
                   </a-tag>
                 </a-descriptions-item>
                 <a-descriptions-item label="意见">{{ detail.approval.comment || '无' }}</a-descriptions-item>
-                <a-descriptions-item label="时间">{{ formatTime(detail.approval.createdAt) }}</a-descriptions-item>
+                <a-descriptions-item label="时间">{{ formatTimeOrDash(detail.approval.createdAt) }}</a-descriptions-item>
               </a-descriptions>
               <a-empty v-else :image="simpleImage" description="尚未审批" />
             </a-card>
@@ -143,6 +143,7 @@
   import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
   import {
     ACTION_LABELS,
+    formatTimeOrDash,
     osImageLabel,
     POLL_ERROR_RETRY_LIMIT,
     pollBackoffMs,
@@ -154,7 +155,6 @@
   import { ticketDetail, type TicketDetail } from '@/api/resource-ticket';
   import { Icon } from '@/components/basic/icon';
   import { hasPermission } from '@/permission';
-  import { formatToDateTime } from '@/utils/dateUtil';
 
   defineOptions({ name: 'ResourceTicketDetail' });
 
@@ -210,8 +210,6 @@
         : '已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。';
     return `${current.lastErrorMessage ?? ''} ${retryHint}`.trim();
   });
-
-  const formatTime = (value: string | null | undefined) => (value ? formatToDateTime(value) : '-');
 
   function stopPolling() {
     if (timer) clearTimeout(timer);

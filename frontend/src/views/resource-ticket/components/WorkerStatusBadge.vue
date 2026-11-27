@@ -24,20 +24,35 @@
 
   const worker = ref<WorkerStatus | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
+  let inFlight = false;
 
   const badge = computed(() => workerBadgeOf(worker.value));
   const showProvisioningHint = computed(
     () => props.provisioning && worker.value !== null && !worker.value.online,
   );
 
-  /** 独立于工单轮询，每 5 秒刷新一次执行器状态 */
+  function sameStatus(current: WorkerStatus | null, next: WorkerStatus): boolean {
+    return (
+      current !== null &&
+      current.online === next.online &&
+      current.workers === next.workers &&
+      current.lastSeenAt === next.lastSeenAt
+    );
+  }
+
+  /** 独立于工单轮询，每 5 秒刷新一次执行器状态；上一次请求未结束时跳过，内容不变时不更新 */
   const refresh = async () => {
+    if (inFlight) return;
+    inFlight = true;
     try {
       const meta = await ticketMeta();
+      if (sameStatus(worker.value, meta.worker)) return;
       worker.value = meta.worker;
       emit('update', meta.worker);
     } catch {
       // 请求封装已提示错误；保留上一次状态
+    } finally {
+      inFlight = false;
     }
   };
 

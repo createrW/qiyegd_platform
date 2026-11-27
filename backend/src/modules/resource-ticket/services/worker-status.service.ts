@@ -19,8 +19,8 @@ export class WorkerStatusService {
   constructor(@InjectRedis() private readonly redis: Redis) {}
 
   async status(): Promise<WorkerStatus> {
-    const keys = await this.scanHeartbeatKeys()
-    const lastSeen = await this.redis.get(WORKER_LAST_SEEN_KEY)
+    // 两次只读互不依赖，并行发出以减少 /meta 的往返
+    const [keys, lastSeen] = await Promise.all([this.scanHeartbeatKeys(), this.redis.get(WORKER_LAST_SEEN_KEY)])
     return {
       online: keys.length > 0,
       workers: keys.length,

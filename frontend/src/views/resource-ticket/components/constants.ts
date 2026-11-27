@@ -272,6 +272,11 @@ export function workerBadgeOf(worker: WorkerStatus | null | undefined): WorkerBa
 
 export const WORKER_OFFLINE_PROVISIONING_HINT = '开通将在执行器恢复后继续';
 
+/** 时间展示：空值显示为 - */
+export function formatTimeOrDash(value: string | null | undefined): string {
+  return value ? formatToDateTime(value) : '-';
+}
+
 const ROUND_TRIGGER_LABELS: Record<string, string> = { APPROVAL: '审批通过触发', MANUAL_RETRY: '手动重试触发' };
 
 export function triggerLabel(trigger: string): string {

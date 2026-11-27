@@ -3,8 +3,7 @@ import { Transform, Type } from 'class-transformer'
 import { IsEnum, IsInt, IsString, IsUUID, Length, Max, Min } from 'class-validator'
 
 import { InstanceSpec, OsImage } from '../domain/ticket-status'
-
-const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
+import { trimString } from './transforms'
 
 /** 申请内容（白名单）。状态、部门、申请人等受保护字段不在 DTO 中，由服务端决定 */
 export class TicketContentDto {
@@ -24,7 +23,7 @@ export class TicketContentDto {
   durationDays: number
 
   @ApiProperty({ minLength: 5, maxLength: 500, description: '用途说明' })
-  @Transform(trim)
+  @Transform(trimString)
   @IsString({ message: '请填写用途说明' })
   @Length(5, 500, { message: '用途说明需为 5～500 个字符' })
   purpose: string

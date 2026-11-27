@@ -77,6 +77,15 @@ export function useTicketActions(hooks: TicketActionHooks) {
     return reaction;
   }
 
+  /** 弹窗提交：业务码决定关闭弹窗时吞掉错误，否则抛出以保留弹窗（便于修改后重试） */
+  async function finishModal(work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      if (!(await react(error)).closeModal) throw error;
+    }
+  }
+
   async function guarded(id: number, work: () => Promise<void>): Promise<void> {
     if (isPending(id)) return;
     pendingIds.value = [...pendingIds.value, id];
@@ -134,15 +143,12 @@ export function useTicketActions(hooks: TicketActionHooks) {
         title: `编辑申请 #${ticket.id}`,
         width: 640,
         okText: '保存',
-        onFinish: async (values) => {
-          try {
+        onFinish: (values) =>
+          finishModal(async () => {
             await ticketUpdate(ticket.id, { ...contentOf(values), version: ticket.version });
             message.success('申请已更新');
             await hooks.onChanged();
-          } catch (error) {
-            if (!(await react(error)).closeModal) throw error;
-          }
-        },
+          }),
       },
       formProps: { labelWidth: 110, schemas: ticketContentSchemas },
     });
@@ -171,15 +177,12 @@ export function useTicketActions(hooks: TicketActionHooks) {
         title: `同意申请 ${summaryOf(ticket)}`,
         width: 600,
         okText: '同意',
-        onFinish: async (values) => {
-          try {
+        onFinish: (values) =>
+          finishModal(async () => {
             await ticketApprove(ticket.id, { version: ticket.version, comment: values.comment?.trim() || undefined });
             message.success('已同意，开通任务已提交');
             await hooks.onChanged();
-          } catch (error) {
-            if (!(await react(error)).closeModal) throw error;
-          }
-        },
+          }),
       },
       formProps: { labelWidth: 90, schemas: approveSchemas },
     });
@@ -192,15 +195,12 @@ export function useTicketActions(hooks: TicketActionHooks) {
         width: 600,
         okText: '驳回',
         okButtonProps: { danger: true },
-        onFinish: async (values) => {
-          try {
+        onFinish: (values) =>
+          finishModal(async () => {
             await ticketReject(ticket.id, { version: ticket.version, comment: values.comment.trim() });
             message.success('已驳回');
             await hooks.onChanged();
-          } catch (error) {
-            if (!(await react(error)).closeModal) throw error;
-          }
-        },
+          }),
       },
       formProps: { labelWidth: 90, schemas: rejectSchemas },
     });

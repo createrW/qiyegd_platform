@@ -82,13 +82,18 @@ export class TicketController {
     const actor = await this.actors.resolve(user)
     const submit = evaluateSubmit(actor)
     const scope = resolveScope(actor.roles)
+    // 部门选项只对全部范围读取；与执行器状态互不依赖，并行读取
+    const [worker, departments] = await Promise.all([
+      this.workerStatus.status(),
+      scope === DataScope.ALL ? this.queries.listDepartments() : Promise.resolve([]),
+    ])
     return {
       canSubmit: submit.ok,
       submitBlockedReason: submit.ok ? null : errorBody(submit.reason),
       scope,
       maxRounds: this.config.maxRounds,
-      worker: await this.workerStatus.status(),
-      departments: scope === DataScope.ALL ? await this.queries.listDepartments() : [],
+      worker,
+      departments,
       labels: {
         ticketStatus: TICKET_STATUS_LABELS,
         executionStatus: EXECUTION_STATUS_LABELS,

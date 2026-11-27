@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common'
 
+import { DEFAULT_PROVISION_QUEUE_PREFIX } from './resource-ticket.constants'
+
 /**
  * 资源工单运行参数（计划“关键参数与不变量”）。每次调用时读取环境变量，便于测试覆盖。
  * api 与 worker 启动时校验各自涉及的不变量，不满足即拒绝启动。
@@ -62,7 +64,7 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
     backoffMs: intEnv(env, 'RES_PROVISION_BACKOFF_MS', 3000),
     providerTimeoutMs: intEnv(env, 'RES_PROVIDER_TIMEOUT_MS', 5000),
     leaseMs: intEnv(env, 'RES_PROVISION_LEASE_MS', 7000),
-    queuePrefix: (env.RES_QUEUE_PREFIX ?? '').trim() || 'res:provision',
+    queuePrefix: (env.RES_QUEUE_PREFIX ?? '').trim() || DEFAULT_PROVISION_QUEUE_PREFIX,
     queueLockMs: intEnv(env, 'RES_QUEUE_LOCK_MS', 15000),
     queueStalledIntervalMs: intEnv(env, 'RES_QUEUE_STALLED_INTERVAL_MS', 5000),
     queueMaxStalledCount: 2,

@@ -1,6 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import dayjs from 'dayjs'
 import { Repository } from 'typeorm'
 
 import { PagerDto } from '~/common/dto/pager.dto'
@@ -8,6 +7,7 @@ import { BusinessException } from '~/common/exceptions/biz.exception'
 import { ErrorEnum } from '~/constants/error-code.constant'
 import { paginate } from '~/helper/paginate'
 import { Pagination } from '~/helper/paginate/pagination'
+import { formatToDateTime } from '~/utils/date.util'
 
 import { toCsv } from '../domain/csv'
 import { DataScope, TicketActor } from '../domain/ticket-scope'
@@ -60,7 +60,7 @@ export interface ExportLogView {
 }
 
 function formatTime(value: Date | null | undefined): string {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : ''
+  return value ? formatToDateTime(value) : ''
 }
 
 function labelOf(labels: Record<string, string>, value: string): string {
@@ -137,7 +137,7 @@ export class TicketExportService {
       filters: effectiveFilters(filters, scope),
       rowCount: rows.length,
     })
-    return { filename: `resource-tickets-${dayjs().format('YYYYMMDD-HHmmss')}.csv`, content, rowCount: rows.length }
+    return { filename: `resource-tickets-${formatToDateTime(undefined, 'YYYYMMDD-HHmmss')}.csv`, content, rowCount: rows.length }
   }
 
   /** 导出日志只对全部范围（审计员、管理员）开放 */
