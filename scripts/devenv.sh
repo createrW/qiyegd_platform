@@ -85,9 +85,50 @@ e2e_prepare() {
   "${E2E[@]}" run --rm -T e2e sh -c 'test -d node_modules/@playwright/test || npm ci --no-audit --no-fund'
 }
 
+# 从 playwright 参数中取出 --project 的值（支持 --project=name 与 --project name）；没有则输出空串
+e2e_project_arg() {
+  local arg prev=""
+  for arg in "$@"; do
+    case "$arg" in
+      --project=*)
+        printf '%s' "${arg#--project=}"
+        return
+        ;;
+    esac
+    if [ "$prev" = "--project" ]; then
+      printf '%s' "$arg"
+      return
+    fi
+    prev="$arg"
+  done
+}
+
 e2e_run() {
+  local project evidence_env=()
+  project="$(e2e_project_arg "$@")"
+  if [ -z "$project" ]; then
+    # 默认只跑 chromium，保持门禁的耗时与行为不变
+    set -- --project=chromium "$@"
+    project=chromium
+  fi
+  # 截图文件名不含引擎名：非 chromium 的截图写到未入库的目录，避免覆盖已入库的 Chromium 证据；
+  # 调用方显式设置 E2E_EVIDENCE_DIR 时以其为准
+  if [ "$project" != chromium ] && [ -z "${E2E_EVIDENCE_DIR:-}" ]; then
+    evidence_env=(-e "E2E_EVIDENCE_DIR=/workspace/e2e/test-results/evidence-$project")
+  fi
   e2e_prepare
-  "${E2E[@]}" run --rm -T e2e npx playwright test tests/ticket-flow.spec.ts "$@"
+  "${E2E[@]}" run --rm -T ${evidence_env[@]+"${evidence_env[@]}"} e2e npx playwright test tests/ticket-flow.spec.ts "$@"
+}
+
+# 三个引擎依次串行运行同一组用例；全部跑完后，任一引擎失败即整体失败
+e2e_cross() {
+  local project failed=""
+  for project in chromium firefox webkit; do
+    log "== E2E：$project =="
+    e2e_run --project="$project" "$@" || failed+=" $project"
+  done
+  [ -z "$failed" ] || die "e2e:cross 失败的引擎：$failed"
+  log "e2e:cross 三个引擎全部通过"
 }
 
 crash_test() {
@@ -104,7 +145,7 @@ crash_test() {
     rm -rf "$signal_dir" && mkdir -p "$signal_dir"
     log "后台启动浏览器观察用例（日志：e2e/observer/observer.log）"
     "${E2E[@]}" run --rm -T -e E2E_SIGNAL_DIR=/workspace/e2e/observer e2e \
-      npx playwright test tests/worker-restart.spec.ts --output=observer/artifacts >"$signal_dir/observer.log" 2>&1 &
+      npx playwright test tests/worker-restart.spec.ts --project=chromium --output=observer/artifacts >"$signal_dir/observer.log" 2>&1 &
     observer_pid=$!
     for _ in $(seq 1 240); do
       [ -f "$signal_dir/logged-in" ] && break
@@ -331,7 +372,9 @@ usage() {
                 worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排；--with-browser 同时运行浏览器观察用例
   redis-fault-test [stop|pause|acl|all|reset]
                 Redis 停机 / 挂起 / 撤销脚本权限的故障注入（默认 all，退出前自动复位）；reset 用于脚本被强杀后的手动复位
-  e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）
+  e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）；不带 --project 时只跑 chromium
+  e2e:cross [参数]
+                依次在 chromium、firefox、webkit 上串行运行同一组 E2E；非 chromium 的截图写到 e2e/test-results/evidence-<引擎>
   fe:check      前端 typecheck + 本次改动文件 lint + 单测 + 构建（上游 lint 基线见测试报告）
 
 演示
@@ -388,6 +431,7 @@ case "$cmd" in
   crash-test) crash_test "$@" ;;
   redis-fault-test) redis_fault_test "$@" ;;
   e2e) e2e_run "$@" ;;
+  e2e:cross) e2e_cross "$@" ;;
   demo) in_dev "cd /workspace/backend && NODE_ENV=development pnpm demo:flow $*" ;;
   help | -h | --help) usage ;;
   *)

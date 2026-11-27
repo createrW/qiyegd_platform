@@ -104,7 +104,8 @@ scripts/devenv.sh demo --reset   # --reset 先清空工单数据，只允许 dev
 | `scripts/devenv.sh acceptance` | API 验收：对运行中的 api + worker + 模拟云发真实 HTTP（越权矩阵、幂等与并发、失败重试、重复投递、全链路） | 完整栈 |
 | `scripts/devenv.sh crash-test [--with-browser]` | 对 worker 执行 `kill -9` 的崩溃恢复（AE8）与投递丢失（AE9）编排；`--with-browser` 同时运行浏览器观察用例 | 完整栈 |
 | `scripts/devenv.sh redis-fault-test [stop\|pause\|acl\|all\|reset]` | Redis 停机、挂起、撤销脚本权限三种故障注入（默认 `all`），断言最终收敛且每张工单只有一台实例，退出前自动复位；`reset` 用于脚本被强杀后的手动复位。会影响同一 Redis 上的集成测试，须与 `test:int`、`acceptance`、`crash-test` 串行 | 完整栈 |
-| `scripts/devenv.sh e2e` | Playwright 浏览器 E2E（官方镜像 `mcr.microsoft.com/playwright:v1.65.1-noble`），截图保存到 `docs/validation/2026-11-27-e2e/` | 完整栈 |
+| `scripts/devenv.sh e2e [参数]` | Playwright 浏览器 E2E（官方镜像 `mcr.microsoft.com/playwright:v1.65.1-noble`），参数透传给 `playwright test`。不带 `--project` 时只跑 Chromium，截图保存到 `docs/validation/2026-11-27-e2e/`；`--project=firefox` 或 `--project=webkit` 时截图改写到未入库的 `e2e/test-results/evidence-<引擎>/` | 完整栈 |
+| `scripts/devenv.sh e2e:cross` | 依次在 Chromium、Firefox、WebKit 上串行运行同一组 E2E，任一引擎失败即整体失败。三个引擎共享模拟云模式等全局状态，不能并行 | 完整栈 |
 | `scripts/devenv.sh fe:check` | 前端类型检查 + 本次改动文件 lint + 单测 + 构建 | dev 容器 |
 
 验收、崩溃恢复与 E2E 会在开发库中新建工单，演示前可执行 `scripts/devenv.sh demo --reset` 清理。模拟云模式是全局状态，这三类测试只能串行运行。
@@ -123,7 +124,7 @@ scripts/devenv.sh demo --reset   # --reset 先清空工单数据，只允许 dev
 | `RES_REDIS_OP_TIMEOUT_MS`（3000） | 入队与对账补投等待 Redis 的上限：超时即放弃等待（入队按失败处理并由对账补投，对账结束本次扫描并回滚），底层命令不被取消；必须小于执行租约，否则拒绝启动 |
 | `RES_EXPORT_MAX_ROWS`（5000） | 单次导出行数上限（超出返回 2009） |
 | `MOCK_CLOUD_ENABLED`（false）/ `MOCK_CLOUD_TOKEN` / `MOCK_CLOUD_BASE_URL` | 模拟云开关、内部令牌（开启时至少 32 位，否则拒绝启动）、worker 调用地址。`NODE_ENV=production`（去空白、不分大小写）时开启模拟云，api 与 worker 都拒绝启动，且没有覆盖开关。这只是误配保护：本 MVP 不支持生产运行，worker 只有调用模拟云的实现，关闭开关也没有可用的生产开通配置。`NODE_ENV` 未设置或取 `prod`、`staging` 等别名时不受保护 |
-| `THROTTLE_LIMIT`（20）/ `THROTTLE_TTL_MS`（60000） | 全局限流阈值（隔离环境设为 600） |
+| `THROTTLE_LIMIT`（20）/ `THROTTLE_TTL_MS`（60000） | 全局限流阈值（隔离环境设为 600）。工单接口单独放宽为 `max(300, THROTTLE_LIMIT)` 次 / 60 秒（按 IP 计，含前端轮询），模拟云接口跳过限流 |
 
 api 与 worker 启动时校验时间参数不变量（调用超时 < 租约 < lockDuration/2；对账最小年龄 > lockDuration 等），不满足时拒绝启动。
 

@@ -4,22 +4,27 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { type Browser, expect, type Locator, type Page, test } from '@playwright/test'
+import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test'
 
 import { Api, setMockMode, submitTicket } from '../support/api'
 import { parseCsvRows } from '../support/csv'
-import { closeRedis } from '../support/redis'
+import { closeRedis, pauseProvisionQueue, resumeProvisionQueue } from '../support/redis'
 import { buttonName, expectDetailMatchesApi, fillTicketForm, loginUI, modal, openPage, screenshot, ticketRow } from '../support/ui'
 
-test.describe.configure({ mode: 'serial' })
+// 用例彼此独立（各自新建工单），由 playwright.config 的 workers: 1 保证按顺序逐个执行；
+// 不使用 serial 模式，否则一个用例失败会让其后的用例全部跳过，跨浏览器运行时看不到完整的失败清单
 
 let admin: Api
 let aEmp1: Api
 let aMgr: Api
 let bEmp1: Api
 
+/** 用例里手动创建的浏览器上下文：不会随用例结束自动关闭，由 afterEach 统一关闭 */
+const openContexts: BrowserContext[] = []
+
 async function signedIn(browser: Browser, username: string): Promise<Page> {
   const context = await browser.newContext()
+  openContexts.push(context)
   const page = await context.newPage()
   await loginUI(page, username)
   return page
@@ -32,6 +37,12 @@ async function openListAndWait(page: Page, hashPath: string, apiPattern: RegExp)
   await loaded
   await expect(page.locator('.ant-table-tbody')).toBeVisible()
 }
+
+// 不关闭的话，上下文会在同一个浏览器进程里逐个累积（每个都加载着完整的应用），整轮运行的内存持续上涨；
+// WebKit 下曾因此耗尽隔离环境的内存，导致 mysql 容器被 OOM 终止
+test.afterEach(async () => {
+  await Promise.all(openContexts.splice(0).map(context => context.close()))
+})
 
 test.beforeAll(async () => {
   ;[admin, aEmp1, aMgr, bEmp1] = await Promise.all([
@@ -87,6 +98,9 @@ test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和�
   const page = await signedIn(browser, 'a_emp1')
   // timeout 模式：第 1 次尝试 5 秒超时，退避 3 秒后第 2 次以同一幂等键拿到实例，开通过程约 8 秒
   await setMockMode(admin, 'timeout')
+  // 各引擎在 vite dev 下刷新页面的耗时差别很大（Firefox、WebKit 可超过 8 秒），靠时序赶不上“开通中”的窗口。
+  // 因此审批前先全局暂停开通队列：任务停在暂停列表，工单稳定保持开通中；刷新比对完成后再恢复队列
+  await pauseProvisionQueue()
   try {
     const ticket = await submitTicket(aEmp1, `E2E 刷新一致性 ${Date.now()}`, aMgr)
     await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
@@ -96,6 +110,7 @@ test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和�
     expect(during.ticket.status).toBe('PROVISIONING')
     await screenshot(page, 'ae8-01-refresh-during-provisioning')
 
+    await resumeProvisionQueue()
     await expect(page.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
     await page.reload()
     const after = await expectDetailMatchesApi(page, aEmp1, ticket.id)
@@ -107,6 +122,7 @@ test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和�
     await screenshot(page, 'ae8-02-refresh-after-provisioned')
   }
   finally {
+    await resumeProvisionQueue()
     await setMockMode(admin, 'success')
   }
 })

@@ -203,3 +203,63 @@
 - 读屏器的真实播报没有验证，只断言了播报区的文本与节点常驻。
 - 只验证了桌面视口；移动视口不在本计划范围内。
 - 首次进入页面时焦点不被抢占，只在追踪页的失败路径上断言了（“重试”未获得焦点）。元数据成功的首次进入没有单独的焦点断言，依据是移焦代码只在用户点击的重试路径上执行。
+
+## 8. 跨浏览器 E2E：Firefox 与 WebKit（U7）
+
+### 8.1 改动
+
+- **Playwright 配置**：新增 `firefox` 与 `webkit` 两个 project，视口与 Chromium 相同（1440 × 900），仍是单 worker 串行。
+- **`scripts/devenv.sh e2e`**：不带 `--project` 时自动追加 `--project=chromium`，默认门禁仍只跑 Chromium。显式传 `--project=firefox`、`--project=webkit` 或空格写法 `--project webkit` 时原样透传。
+- **截图隔离**：引擎不是 Chromium、且调用方没有设置 `E2E_EVIDENCE_DIR` 时，截图自动写到未入库的 `e2e/test-results/evidence-<引擎>/`。
+- **`scripts/devenv.sh e2e:cross`**：依次串行跑三个引擎，全部跑完后任一失败即整体失败。
+- **`crash-test --with-browser`**：观察用例固定为 `--project=chromium`。
+
+### 8.2 运行记录
+
+以下都在隔离环境实际运行。运行对象是包含 U7 改动的工作区，基线提交为 `448360f`。耗时为单次观测。
+
+| 序号 | 命令 | 结果 | 说明 |
+| --- | --- | --- | --- |
+| 1 | `e2e --project=firefox` | 1 通过、1 失败、9 未执行 | 失败的是刷新用例，见 8.3 第 1 条；其余因串行模式被跳过 |
+| 2 | `e2e --project webkit` | 1 通过、1 失败、9 未执行 | 同上 |
+| 3 | `e2e --project=firefox` | 11 个全部通过，5.9 分钟 | 已做 8.3 第 1、2 条的修正 |
+| 4 | `e2e --project=webkit` | 9 通过、2 失败，13.4 分钟 | 失败原因见 8.3 第 3 条 |
+| 5 | `e2e:cross` | Chromium 11 通过；Firefox 11 通过；WebKit 8 通过、2 失败、1 未执行 | WebKit 运行中 mysql 容器被 OOM 终止，见 8.3 第 3 条 |
+| 6 | `e2e --project=webkit` | 11 个全部通过，2.7 分钟 | 已做 8.3 第 3 条的修正 |
+| 7 | `e2e:cross`（正式） | Chromium 11 通过（2.2 分钟）；Firefox 11 通过（2.1 分钟）；WebKit 11 通过（3.6 分钟） | 退出码 0 |
+| 8 | `E2E_EVIDENCE_DIR=/workspace/docs/validation/2026-11-27-hardening-e2e scripts/devenv.sh e2e` | Chromium 11 个全部通过，2.4 分钟 | 默认只跑 Chromium；14 张截图存入 `docs/validation/2026-11-27-hardening-e2e/` |
+| 9 | `scripts/devenv.sh crash-test --with-browser` | 通过 | 观察用例只在 Chromium 运行 1 次并通过；崩溃恢复耗时 6191ms（单次观测） |
+| 10 | `docker compose --profile e2e run --rm -T e2e npx tsc --noEmit -p tsconfig.json` | 退出码 0 | E2E 目录的 TypeScript 类型检查 |
+
+修正完成后，Firefox 与 WebKit 各有两次以上的完整通过：Firefox 是第 3、5、7 次，WebKit 是第 6、7 次。
+
+### 8.3 失败归因与处理
+
+没有发现 `resource-ticket` 视图在 Firefox 或 WebKit 上的兼容缺陷。三处问题都出在用例与测试基础设施上，只改了 `e2e/` 下的文件。
+
+1. **刷新用例依赖约 8 秒的时序窗口**
+   - **现象**：用例在 timeout 模式下要赶在工单开通前刷新详情页并比对；Firefox 与 WebKit 上刷新完成时工单已经开通。先试过“预热页面后再审批、最多换三张工单”，仍然赶不上。
+   - **处理**：审批前先全局暂停开通队列，工单稳定停在“开通中”，刷新比对完成后再恢复队列。暂停与恢复用一段与 bull 4.16 的 `pause-5.lua` 等价的 Redis 脚本实现（`e2e/support/redis.ts`），E2E 包不依赖 bull。
+   - **含义**：现在“开通中”的快照取自“轮次已排队、尚未开始尝试”的状态，不再是“尝试执行中”。页面与接口一致性的断言不变，终态的尝试记录断言也不变。
+2. **串行模式掩盖其余用例**
+   - **现象**：用例文件原先设为 serial，一个用例失败会让其后的全部跳过，一轮只能看到一个失败。
+   - **处理**：去掉 serial。用例彼此独立，执行顺序仍由 `workers: 1` 保证。
+3. **浏览器上下文泄漏导致内存耗尽**
+   - **现象**：WebKit 第 4 次运行用时 13.4 分钟且有 2 个超时类失败；第 5 次运行中途，mysql 容器被 OOM 终止（退出码 137，`OOMKilled=true`），API 随即报 `getaddrinfo ENOTFOUND mysql`。
+   - **原因**：每个用例都用 `browser.newContext()` 手动创建上下文，却从不关闭。11 个用例跑下来，同一个浏览器进程里累积了十几个加载着完整应用的页面，隔离环境的 VM 只有 6GiB 内存。
+   - **处理**：用例结束时统一关闭它创建的上下文（`test.afterEach`）。
+   - **效果**：WebKit 从 13.4 分钟降到 2.7–3.6 分钟并全部通过；Chromium 从约 4 分钟降到 2.2 分钟，Firefox 从约 6 分钟降到 2.1 分钟。
+   - **撤回的改动**：定位到泄漏之前，曾误判为“引擎本身慢”，给 Firefox 与 WebKit 单独放宽了等待上限。修掉泄漏后已撤回，三个引擎使用同一套等待上限。第 7 次正式运行就是在撤回之后做的。
+
+### 8.4 截图隔离的核对
+
+- 直接运行 `e2e --project=firefox` 与 `e2e --project webkit` 之后，`git status` 显示 `docs/validation/2026-11-27-e2e` 没有改动；非 Chromium 的截图落在 `e2e/test-results/evidence-<引擎>/`，该目录被 `.gitignore` 忽略。
+- Playwright 每次运行开始时会清空 `e2e/test-results/`，所以连续运行多个引擎后，只留下最后一个引擎的截图。这些截图本来就不入库。
+- `e2e:cross` 里的 Chromium 那一段仍按默认写入已入库的 `docs/validation/2026-11-27-e2e/`，这是前序计划就有的默认行为。本轮运行后已用 git 还原该目录，不改动前序计划的证据。本计划的 Chromium 截图另存于 `docs/validation/2026-11-27-hardening-e2e/`。
+
+### 8.5 观察与未覆盖
+
+- **基础服务没有重启策略**：mysql 被 OOM 终止后没有自动恢复，是手动 `docker compose up -d mysql` 拉起的，InnoDB 崩溃恢复正常。按计划 KTD7 只记录：给 mysql 与 redis 加重启策略属于环境加固，不在本计划范围内。
+- **运行对象是 vite dev server**，不是生产构建。
+- **WebKit 是 Playwright 的 Linux 构建**，不等同于 macOS 或 iOS 上的 Safari。
+- 没有覆盖移动视口与真实设备。
