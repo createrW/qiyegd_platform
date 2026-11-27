@@ -9,7 +9,12 @@
     :locale="{ emptyText: '还没有申请，点击“新建申请”提交第一张工单' }"
   >
     <template #toolbar>
-      <a-tooltip v-if="submitDisabledReason" :title="submitDisabledReason">
+      <a-tooltip v-if="metaError" title="获取提交资格失败，重新加载后才能新建申请">
+        <a-button :loading="metaLoading" data-testid="meta-reload" @click="loadMeta">
+          <Icon icon="ant-design:reload-outlined" /> 重新加载
+        </a-button>
+      </a-tooltip>
+      <a-tooltip v-else-if="submitDisabledReason" :title="submitDisabledReason">
         <a-button type="primary" disabled data-testid="new-ticket">
           <Icon icon="ant-design:plus-outlined" /> 新建申请
         </a-button>
@@ -27,11 +32,12 @@
 </template>
 
 <script setup lang="tsx">
-  import { computed, onMounted, ref } from 'vue';
+  import { computed } from 'vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
   import { useTicketActions } from '../components/useTicketActions';
+  import { useTicketMeta } from '../components/useTicketMeta';
   import type { LoadDataParams } from '@/components/core/dynamic-table';
-  import { ticketMeta, ticketMine, type TicketMeta } from '@/api/resource-ticket';
+  import { ticketMine } from '@/api/resource-ticket';
   import { Icon } from '@/components/basic/icon';
   import { useTable } from '@/components/core/dynamic-table';
   import { hasPermission } from '@/permission';
@@ -39,13 +45,9 @@
   defineOptions({ name: 'ResourceTicketMy' });
 
   const [DynamicTable, dynamicTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
-  const meta = ref<TicketMeta>();
+  const { meta, metaError, metaLoading, loadMeta } = useTicketMeta();
 
   const actions = useTicketActions({ onChanged: () => dynamicTableInstance?.reload() });
-
-  onMounted(async () => {
-    meta.value = await ticketMeta();
-  });
 
   /** 服务端判定可提交且具备按钮权限时才显示“新建申请” */
   const canSubmit = computed(() => Boolean(meta.value?.canSubmit) && hasPermission('res:ticket:create'));

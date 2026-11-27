@@ -197,7 +197,8 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 
 - 页面：`views/resource-ticket/{my,approval,track,detail}/index.vue`；菜单由迁移写入 `sys_menu`，`component` 映射到 views（详情为隐藏菜单，通过 `?id=` 定位，`keep_alive=0`）。
 - API 手写在 `src/api/resource-ticket/`（不放入 openapi 生成目录以免被覆盖）；导出使用带鉴权头的 blob 请求，保存前确认是 CSV，否则解析 JSON 业务码并提示，不保存文件。
-- 详情页轮询：开通中 2 秒；待审批与仍可重试的开通失败 10 秒；终态停止；瞬时错误退避重试 3 次后暂停并显示“自动刷新已暂停”与手动刷新；收到 2001 展示“工单不存在或无权访问”。
+- 详情页轮询：开通中 2 秒；待审批与仍可重试的开通失败 10 秒；终态停止；瞬时错误退避重试 3 次后暂停并显示“自动刷新已暂停”与手动刷新；收到 2001 展示“工单不存在或无权访问”。手动刷新、操作后刷新与轮询可能并发，按请求序号只采纳最后发起的请求，丢弃先发后到的旧响应（否则撤回后可能回显“待审批”，直到下一次轮询才纠正）。
+- 页面元数据（`GET /meta`）加载失败时不停留在加载骨架：追踪页显示“页面信息加载失败”与“重试”，我的申请页在工具栏显示“重新加载”（成功后才显示“新建申请”），审批队列回退为通用空态文案（`components/useTicketMeta.ts`）。
 - 业务码到界面反应统一映射（`components/constants.ts`）：2001 展示不存在并刷新；2002/2003/2006 关闭弹窗并刷新；2004/2005 保持；2007 更换提交编号且保留弹窗；2009 提示缩小筛选范围。
 
 ## 13. 测试分层
@@ -245,14 +246,14 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 
 | 区域 | 内容 | 行数 |
 | --- | --- | --- |
-| `backend/src/modules/resource-ticket/` | 领域规则（状态机、范围、动作资格、重试判定、CSV、载荷哈希）、实体、DTO、命令/查询/导出/事件服务、开通队列、worker 执行服务、处理器、对账器、心跳、控制器 | 46 个文件，+3606 |
+| `backend/src/modules/resource-ticket/` | 领域规则（状态机、范围、动作资格、重试判定、CSV、载荷哈希）、实体、DTO、命令/查询/导出/事件服务、开通队列、worker 执行服务、处理器、对账器、心跳、控制器 | 47 个文件，+3613 |
 | `backend/src/modules/mock-cloud/` | 模拟云接口（幂等、四种模式、令牌守卫、请求日志） | 9 个文件，+381 |
 | `backend/src/worker.ts`、`worker.module.ts`、`migrations/*` | worker 入口与根模块、建表与种子迁移 | 与上游扩展合计 7 个文件，+221 |
 | `backend/scripts/` | 演示账号种子、演示工单脚本 | +224 |
-| `backend/test/` | 集成测试、API 验收、崩溃恢复阶段脚本、测试辅助 | 24 个文件，+3178 |
-| `frontend/src/api/resource-ticket/`、`frontend/src/views/resource-ticket/`、`frontend/tests/` | 类型化 API、四个页面与共享组件、单元测试 | 16 个文件，+2066 |
-| `e2e/` | Playwright 配置、辅助与用例 | +553（不含锁文件） |
-| `devenv/`、`docker-compose.yml`、`scripts/devenv.sh`、`.gitignore` | 隔离运行环境与编排 | +613 |
+| `backend/test/` | 集成测试、API 验收、崩溃恢复阶段脚本、测试辅助 | 24 个文件，+3257 |
+| `frontend/src/api/resource-ticket/`、`frontend/src/views/resource-ticket/`、`frontend/tests/` | 类型化 API、四个页面与共享组件、单元测试 | 18 个文件，+2197 |
+| `e2e/` | Playwright 配置、辅助与用例 | 9 个文件，+631（不含锁文件） |
+| `devenv/`、`docker-compose.yml`、`scripts/devenv.sh`、`.gitignore` | 隔离运行环境与编排 | 6 个文件，+614 |
 | `docs/` | 计划、架构说明、测试报告、验证证据 | — |
 | `.claude/`、`CLAUDE.md`、`CHANGELOG.md` | spec-first v1.16.0 运行时（工具链生成，非业务代码） | — |
 
@@ -265,4 +266,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 - 模拟云运行在 api 进程内，与真实云厂商的网络与失败形态不同；超时模式只模拟“客户端已放弃、服务端仍完成”的一种情况。
 - 只有一级审批与一种资源；没有配额、费用、到期回收与通知。
 - worker 并发度固定为 4；未做吞吐与容量测试，测试报告中的耗时仅为单次观测值。
+- 自动重试时间 `next_retry_at` 由 worker 按应用时间写入，对账器用数据库时间 `NOW(3)` 比较（租约判定则全部使用数据库时间）。当前 api、worker、MySQL 同机运行且时区统一为 Asia/Shanghai；若时钟或时区不一致：提前选中的候选会因 bull 延迟任务仍存活被判为健康而不做处理，推迟的方向只会延后丢失任务的补投。
+- 执行租约（默认 7 秒）不续租；结果事务遇到非租约类数据库异常时租约不会立即释放，只能等租约过期后由对账器补投，恢复较慢但可收敛。对账器在持有轮次行锁的事务内访问 Redis，Redis 卡顿会延长行锁时间。未做 Redis 故障注入测试。
+- 主管能力依赖“员工 + 部门主管”双角色绑定（种子迁移按此分配菜单权限，演示数据亦如此）；只绑定 `res_manager` 的账号没有提交与重试权限。
 - 前端以 vite dev server 运行，未提供生产构建的部署配置。

@@ -45,8 +45,9 @@ export async function openPage(page: Page, hashPath: string): Promise<void> {
 
 export async function screenshot(page: Page, name: string): Promise<void> {
   mkdirSync(EVIDENCE_DIR, { recursive: true })
-  // 等表格加载遮罩消失，避免证据截图发灰
+  // 等表格加载遮罩消失、路由切换过渡（*-enter-active / *-leave-active）结束，避免证据截图发灰或半透明
   await page.locator('.ant-spin-blur').first().waitFor({ state: 'detached', timeout: 5_000 }).catch(() => undefined)
+  await page.waitForFunction(() => !document.querySelector('[class*="-enter-active"], [class*="-leave-active"]'), undefined, { timeout: 5_000 }).catch(() => undefined)
   await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`), fullPage: true })
 }
 

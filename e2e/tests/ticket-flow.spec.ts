@@ -184,3 +184,80 @@ test('表单重复快速点击“提交”只生成 1 张工单', async ({ brows
   expect(mine.data.items.filter((item: any) => item.purpose === purpose)).toHaveLength(1)
   await screenshot(page, 'double-submit-01-single-ticket')
 })
+
+test('页面元数据加载失败：追踪页显示错误态与“重试”，我的申请页显示“重新加载”；接口恢复后点击即恢复', async ({ browser }) => {
+  const META_URL = /\/res\/tickets\/meta(\?|$)/
+  const page = await signedIn(browser, 'a_mgr')
+  await page.route(META_URL, route => route.fulfill({
+    status: 503,
+    contentType: 'application/json',
+    body: JSON.stringify({ code: 503, message: '服务暂不可用（E2E 注入）', data: null }),
+  }))
+
+  await openPage(page, '/resource-ticket/track')
+  await expect(page.getByTestId('meta-error')).toContainText('页面信息加载失败')
+  await screenshot(page, 'meta-01-track-meta-error')
+
+  // 我的申请页使用独立的测试标识，确保断言的是该页（而不是正在淡出的追踪页）且其请求已在注入期间失败
+  await openPage(page, '/resource-ticket/my')
+  await expect(page.getByTestId('meta-reload')).toBeVisible()
+  await expect(page.getByTestId('new-ticket')).toHaveCount(0)
+
+  await page.unroute(META_URL)
+  await page.getByTestId('meta-reload').click()
+  await expect(page.getByTestId('new-ticket')).toBeVisible()
+  await expect(page.getByTestId('meta-reload')).toHaveCount(0)
+
+  await page.route(META_URL, route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"code":503,"message":"服务暂不可用（E2E 注入）","data":null}' }))
+  await openPage(page, '/resource-ticket/track')
+  await expect(page.getByTestId('meta-error')).toBeVisible()
+  await page.unroute(META_URL)
+  await page.getByTestId('meta-retry').click()
+  await expect(page.locator('.track-tabs')).toBeVisible()
+  await expect(page.getByTestId('worker-status')).toBeVisible()
+  await expect(page.getByTestId('meta-error')).toHaveCount(0)
+  await screenshot(page, 'meta-02-track-recovered')
+})
+
+test('详情页并发刷新：先发后到的旧响应不会覆盖操作后的新状态', async ({ browser }) => {
+  const ticket = await submitTicket(aEmp1, `E2E 并发刷新 ${Date.now()}`)
+  const page = await signedIn(browser, 'a_emp1')
+  await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
+  await expect(page.getByTestId('ticket-status')).toContainText('待审批')
+
+  // 挂起下一次详情请求：先取到此刻（待审批）的快照，等撤回完成后再交付，模拟慢请求先发后到
+  const DETAIL_URL = new RegExp(`/res/tickets/${ticket.id}(\\?|$)`)
+  let releaseStale!: () => void
+  const staleReleased = new Promise<void>(resolve => (releaseStale = resolve))
+  let heldAt = 0
+  await page.route(DETAIL_URL, async (route) => {
+    if (heldAt || route.request().method() !== 'GET')
+      return route.continue()
+    heldAt = Date.now()
+    const stale = await route.fetch()
+    await staleReleased
+    await route.fulfill({ response: stale })
+  })
+
+  // 预热撤回确认弹窗（开发服务器首次按需编译较慢），使挂起窗口远小于前端请求超时（10 秒）
+  await page.getByTestId('action-withdraw').click()
+  await page.locator('.ant-modal-confirm').getByRole('button', { name: buttonName('取消') }).click()
+  await expect(page.locator('.ant-modal-confirm')).toHaveCount(0)
+
+  await page.getByTestId('refresh').click()
+  await expect.poll(() => heldAt).toBeGreaterThan(0)
+  await page.getByTestId('action-withdraw').click()
+  await page.locator('.ant-modal-confirm').getByRole('button', { name: buttonName('确认撤回') }).click()
+  await expect(page.getByTestId('ticket-status')).toContainText('已撤回')
+
+  // 旧响应必须在前端请求超时前交付，页面才会真正处理它；否则本用例证明不了任何事
+  expect(Date.now() - heldAt).toBeLessThan(8_000)
+  const staleDelivered = page.waitForResponse(response => DETAIL_URL.test(response.url()) && response.request().method() === 'GET')
+  releaseStale()
+  await staleDelivered
+  await page.waitForTimeout(500)
+  // 即时读取而非自动重试的断言：否则旧状态被下一次轮询（10 秒）纠正后断言也会通过，掩盖问题
+  expect(await page.getByTestId('ticket-status').textContent()).toContain('已撤回')
+  expect(await page.getByTestId('action-withdraw').count()).toBe(0)
+  await page.unroute(DETAIL_URL)
+})

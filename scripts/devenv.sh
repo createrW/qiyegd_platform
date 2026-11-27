@@ -228,7 +228,7 @@ case "$cmd" in
   test) in_dev "cd /workspace/backend && pnpm test" ;;
   test:int) in_dev "cd /workspace/backend && pnpm test:integration" ;;
   # 上游前端 lint 基线本身不为零（未改动的上游文件），这里只对本次新增/修改的前端文件做 lint
-  fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm exec vp lint src/api/resource-ticket src/views/resource-ticket src/permission/permCode.ts tests/resource-ticket.test.ts && pnpm exec vp test run && pnpm build" ;;
+  fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm exec vp lint src/api/resource-ticket src/views/resource-ticket src/permission/permCode.ts tests/resource-ticket.test.ts tests/resource-ticket-meta.test.ts && pnpm exec vp test run && pnpm build" ;;
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
   crash-test) crash_test "$@" ;;
   e2e) e2e_run "$@" ;;

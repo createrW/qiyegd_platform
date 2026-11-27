@@ -1,6 +1,17 @@
 <template>
   <div>
-    <a-card v-if="!meta" :loading="true" :bordered="false" />
+    <a-result
+      v-if="!meta && metaError"
+      status="warning"
+      title="页面信息加载失败"
+      sub-title="未能获取数据范围与执行器状态，请检查网络或服务状态后重试。"
+      data-testid="meta-error"
+    >
+      <template #extra>
+        <a-button type="primary" :loading="metaLoading" data-testid="meta-retry" @click="loadMeta">重试</a-button>
+      </template>
+    </a-result>
+    <a-card v-else-if="!meta" :loading="true" :bordered="false" />
     <a-tabs v-else v-model:active-key="activeTab" class="track-tabs" :animated="false">
       <template #rightExtra>
         <WorkerStatusBadge />
@@ -42,7 +53,7 @@
 </template>
 
 <script setup lang="tsx">
-  import { computed, onMounted, ref } from 'vue';
+  import { computed, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import { saveAs } from 'file-saver';
   import { pick } from 'lodash-es';
@@ -50,15 +61,14 @@
   import { exportFailureMessage } from '../components/constants';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
   import { useTicketActions } from '../components/useTicketActions';
+  import { useTicketMeta } from '../components/useTicketMeta';
   import type { LoadDataParams, TableColumn } from '@/components/core/dynamic-table';
   import {
     ticketExport,
     ticketExportLogs,
-    ticketMeta,
     ticketTrack,
     type ExportLogView,
     type TicketFilters,
-    type TicketMeta,
   } from '@/api/resource-ticket';
   import { Icon } from '@/components/basic/icon';
   import { useTable } from '@/components/core/dynamic-table';
@@ -73,17 +83,13 @@
   const [TicketTable, ticketTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
   const [ExportLogTable, exportLogTableInstance] = useTable();
 
-  const meta = ref<TicketMeta>();
+  const { meta, metaError, metaLoading, loadMeta } = useTicketMeta();
   const activeTab = ref('tickets');
   const exporting = ref(false);
   /** 最近一次列表查询的筛选条件：导出与列表保持同一范围、同一筛选 */
   const lastFilters = ref<TicketFilters>({});
 
   const actions = useTicketActions({ onChanged: () => ticketTableInstance?.reload() });
-
-  onMounted(async () => {
-    meta.value = await ticketMeta();
-  });
 
   const scopeTitle = computed(() => (meta.value ? SCOPE_TITLES[meta.value.scope] : '工单追踪'));
 

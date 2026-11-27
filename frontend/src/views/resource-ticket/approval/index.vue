@@ -11,23 +11,21 @@
 </template>
 
 <script setup lang="tsx">
-  import { computed, onMounted, ref } from 'vue';
+  import { computed } from 'vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
   import { useTicketActions } from '../components/useTicketActions';
+  import { useTicketMeta } from '../components/useTicketMeta';
   import type { LoadDataParams } from '@/components/core/dynamic-table';
-  import { ticketApprovals, ticketMeta, type TicketMeta } from '@/api/resource-ticket';
+  import { ticketApprovals } from '@/api/resource-ticket';
   import { useTable } from '@/components/core/dynamic-table';
 
   defineOptions({ name: 'ResourceTicketApproval' });
 
   const [DynamicTable, dynamicTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
-  const meta = ref<TicketMeta>();
+  // 元数据只影响空态文案；加载失败时回退为通用文案（请求封装已提示错误）
+  const { meta } = useTicketMeta();
 
   const actions = useTicketActions({ onChanged: () => dynamicTableInstance?.reload() });
-
-  onMounted(async () => {
-    meta.value = await ticketMeta();
-  });
 
   /** 部门主管的数据范围为 DEPT；其他角色（例如管理员、审计员）没有审批待办 */
   const emptyText = computed(() =>

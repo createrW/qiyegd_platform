@@ -222,24 +222,30 @@
     timer = setTimeout(() => refresh(), delayMs);
   }
 
+  /** 请求序号：手动刷新、操作后刷新与轮询可能并发，只采纳最后发起的那次请求，丢弃先发后到的旧响应 */
+  let requestSeq = 0;
+
   /** 读取详情并按状态安排下一次轮询（KTD13）；瞬时错误退避重试 3 次后暂停 */
   async function refresh() {
+    const seq = ++requestSeq;
     const id = ticketId.value;
     if (id === null) {
       notFound.value = true;
+      loading.value = false;
       return;
     }
     stopPolling();
     loading.value = true;
+    const isStale = () => disposed || seq !== requestSeq || id !== ticketId.value;
     try {
       const data = await ticketDetail(id);
-      if (disposed || id !== ticketId.value) return;
+      if (isStale()) return;
       detail.value = data;
       failures.value = 0;
       pollPaused.value = false;
       schedule(pollIntervalOf(data.ticket));
     } catch (error: any) {
-      if (disposed) return;
+      if (isStale()) return;
       if (Number(error?.code) === 2001) {
         notFound.value = true;
         return;
@@ -248,7 +254,7 @@
       if (failures.value >= POLL_ERROR_RETRY_LIMIT) pollPaused.value = true;
       else schedule(pollBackoffMs(failures.value));
     } finally {
-      loading.value = false;
+      if (seq === requestSeq) loading.value = false;
     }
   }
 

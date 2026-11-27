@@ -339,6 +339,85 @@ describe('工单命令（U5）', () => {
     })
   })
 
+  describe('编辑', () => {
+    async function eventDetail(ticketId: number, eventType: TicketEventType): Promise<any> {
+      const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT detail FROM res_ticket_event WHERE ticket_id = ? AND event_type = ? ORDER BY id', [ticketId, eventType])
+      return rows.map(row => row.detail)
+    }
+
+    it('编辑成功：version 加 1、内容更新，UPDATED 事件记录修改前后的内容与新版本', async () => {
+      const aEmp1 = await actorOf(USERS.aEmp1)
+      const { ticket } = await commands.submit(aEmp1, { clientRequestId: randomUUID(), ...content('修改前的用途说明') })
+
+      const edited = await commands.edit(aEmp1, ticket.id, { ...content('修改后的用途说明'), spec: InstanceSpec.LARGE, durationDays: 30, version: ticket.version })
+
+      expect(edited).toMatchObject({ status: TicketStatus.PENDING_APPROVAL, version: ticket.version + 1, spec: InstanceSpec.LARGE, durationDays: 30, purpose: '修改后的用途说明' })
+      expect(await ticketRow(ticket.id)).toMatchObject({ version: ticket.version + 1, spec: InstanceSpec.LARGE, duration_days: 30, purpose: '修改后的用途说明' })
+      const [detail] = await eventDetail(ticket.id, TicketEventType.UPDATED)
+      expect(detail).toMatchObject({
+        before: { spec: InstanceSpec.SMALL, durationDays: 7, purpose: '修改前的用途说明' },
+        after: { spec: InstanceSpec.LARGE, durationDays: 30, purpose: '修改后的用途说明' },
+        version: ticket.version + 1,
+      })
+    })
+
+    it('编辑携带过期 version 返回 2003，内容与版本保持上一次编辑的结果', async () => {
+      const aEmp1 = await actorOf(USERS.aEmp1)
+      const { ticket } = await commands.submit(aEmp1, { clientRequestId: randomUUID(), ...content() })
+      const first = await commands.edit(aEmp1, ticket.id, { ...content('第一次修改'), version: ticket.version })
+
+      expect(await codeOf(commands.edit(aEmp1, ticket.id, { ...content('基于过期版本的修改'), version: ticket.version }))).toBe(VERSION_CONFLICT)
+
+      expect(await ticketRow(ticket.id)).toMatchObject({ version: first.version, purpose: '第一次修改' })
+      expect(await eventTypes(ticket.id)).toEqual([TicketEventType.SUBMITTED, TicketEventType.UPDATED])
+    })
+
+    it('工单已审批或已撤回后编辑返回 2002，工单不变', async () => {
+      const aEmp1 = await actorOf(USERS.aEmp1)
+      const aMgr = await actorOf(USERS.aMgr)
+      const approvedId = await insertTicket(conn, { applicant: USERS.aEmp1 })
+      const approved = await commands.approve(aMgr, approvedId, { version: 1 })
+      const withdrawnId = await insertTicket(conn, { applicant: USERS.aEmp1 })
+      const withdrawn = await commands.withdraw(aEmp1, withdrawnId, { version: 1 })
+
+      expect(await codeOf(commands.edit(aEmp1, approvedId, { ...content('审批后修改'), version: approved.version }))).toBe(STATE_CONFLICT)
+      expect(await codeOf(commands.edit(aEmp1, withdrawnId, { ...content('撤回后修改'), version: withdrawn.version }))).toBe(STATE_CONFLICT)
+
+      expect(await ticketRow(approvedId)).toMatchObject({ status: TicketStatus.PROVISIONING, version: approved.version, purpose: '集成测试夹具' })
+      expect(await ticketRow(withdrawnId)).toMatchObject({ status: TicketStatus.WITHDRAWN, version: withdrawn.version, purpose: '集成测试夹具' })
+      expect(await eventDetail(approvedId, TicketEventType.UPDATED)).toEqual([])
+    })
+
+    it('编辑与同意并发时只有一个成功：主管同意的内容不会被事后改写', async () => {
+      const aEmp1 = await actorOf(USERS.aEmp1)
+      const aMgr = await actorOf(USERS.aMgr)
+      for (let round = 0; round < 6; round++) {
+        const id = await insertTicket(conn, { applicant: USERS.aEmp1, purpose: '同意前的原始内容' })
+        const { version } = await ticketRow(id)
+        const [editCode, approveCode] = await Promise.all([
+          codeOf(commands.edit(aEmp1, id, { ...content('并发中的修改'), version })),
+          codeOf(commands.approve(aMgr, id, { version })),
+        ])
+
+        expect([editCode, approveCode].filter(code => code === 0)).toHaveLength(1)
+        const row = await ticketRow(id)
+        if (approveCode === 0) {
+          // 同意先生效：工单离开待审批，编辑返回状态冲突
+          expect(editCode).toBe(STATE_CONFLICT)
+          expect(row).toMatchObject({ status: TicketStatus.PROVISIONING, purpose: '同意前的原始内容' })
+          const [approval] = (await conn.query<mysql.RowDataPacket[]>('SELECT ticket_version FROM res_ticket_approval WHERE ticket_id = ?', [id]))[0]
+          expect(approval.ticket_version).toBe(version)
+        }
+        else {
+          // 编辑先生效：仍待审批但版本已变，主管基于旧版本的同意返回“内容已被更新”
+          expect(approveCode).toBe(VERSION_CONFLICT)
+          expect(row).toMatchObject({ status: TicketStatus.PENDING_APPROVAL, purpose: '并发中的修改', version: version + 1 })
+          expect(await countOf('res_ticket_approval', id)).toBe(0)
+        }
+      }
+    })
+  })
+
   describe('撤回', () => {
     it('撤回携带过期 version 返回 2003，携带最新 version 成功；不携带 version 被 DTO 校验拒绝', async () => {
       const aEmp1 = await actorOf(USERS.aEmp1)
