@@ -29,7 +29,8 @@ export type DenyReason
     | 'TICKET_RETRY_LIMIT_REACHED'
     | 'TICKET_APPLICANT_NO_DEPT'
 
-export type Decision = { ok: true } | { ok: false, reason: DenyReason }
+// 上游 tsconfig 关闭 strictNullChecks，布尔判别无法收窄，成功分支显式声明 reason?: never
+export type Decision = { ok: true, reason?: never } | { ok: false, reason: DenyReason }
 
 export interface ActionTicket {
   applicantId: number

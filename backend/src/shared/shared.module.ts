@@ -4,7 +4,7 @@ import { EventEmitterModule } from '@nestjs/event-emitter'
 import { ScheduleModule } from '@nestjs/schedule'
 import { ThrottlerModule } from '@nestjs/throttler'
 
-import { isDev } from '~/global/env'
+import { envNumber, isDev } from '~/global/env'
 
 import { HelperModule } from './helper/helper.module'
 import { LoggerModule } from './logger/logger.module'
@@ -21,13 +21,15 @@ import { RedisModule } from './redis/redis.module'
     HttpModule,
     // schedule
     ScheduleModule.forRoot(),
-    // rate limit
-    ThrottlerModule.forRoot([
-      {
-        limit: 20,
-        ttl: 60000,
-      },
-    ]),
+    // rate limit：阈值可由环境变量覆盖，缺省与上游一致（20 次 / 60 秒）
+    ThrottlerModule.forRootAsync({
+      useFactory: () => [
+        {
+          limit: envNumber('THROTTLE_LIMIT', 20),
+          ttl: envNumber('THROTTLE_TTL_MS', 60000),
+        },
+      ],
+    }),
     EventEmitterModule.forRoot({
       wildcard: true,
       delimiter: '.',

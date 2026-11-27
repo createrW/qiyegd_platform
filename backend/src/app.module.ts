@@ -20,6 +20,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard'
 import { RbacGuard } from './modules/auth/guards/rbac.guard'
 import { HealthModule } from './modules/health/health.module'
 import { NetdiskModule } from './modules/netdisk/netdisk.module'
+import { ResourceTicketModule } from './modules/resource-ticket/resource-ticket.module'
 import { SseModule } from './modules/sse/sse.module'
 import { SystemModule } from './modules/system/system.module'
 import { TasksModule } from './modules/tasks/tasks.module'
@@ -66,7 +67,7 @@ import { SocketModule } from './socket/socket.module'
     NetdiskModule,
 
     // biz
-
+    ResourceTicketModule,
     // end biz
 
     TodoModule,

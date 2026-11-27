@@ -122,6 +122,14 @@ export class TicketQueryService {
     return resolveScope(actor.roles)
   }
 
+  /** 追踪页部门筛选的选项来源（仅全部范围的调用者使用，不要求上游部门接口权限） */
+  async listDepartments(): Promise<{ id: number, name: string }[]> {
+    const rows: { id: number, name: string }[] = await this.tickets.manager.query(
+      'SELECT id, name FROM sys_dept ORDER BY orderNo ASC, id ASC',
+    )
+    return rows.map(row => ({ id: Number(row.id), name: row.name }))
+  }
+
   private applyScope(qb: SelectQueryBuilder<TicketEntity>, actor: TicketActor): void {
     switch (resolveScope(actor.roles)) {
       case DataScope.ALL:

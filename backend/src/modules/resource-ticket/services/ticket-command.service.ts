@@ -1,0 +1,361 @@
+import { Inject, Injectable, Logger } from '@nestjs/common'
+import { InjectEntityManager } from '@nestjs/typeorm'
+import { EntityManager, QueryFailedError } from 'typeorm'
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
+
+import { BusinessException } from '~/common/exceptions/biz.exception'
+import { ErrorEnum } from '~/constants/error-code.constant'
+
+import { Decision, evaluateAction, evaluateSubmit, TicketAction } from '../domain/allowed-actions'
+import { ticketPayloadHash } from '../domain/request-hash'
+import { TicketActor } from '../domain/ticket-scope'
+import { TicketTransition, transitionSource, transitionTarget } from '../domain/ticket-state-machine'
+import {
+  ActorType,
+  ApprovalDecision,
+  ExecutionStatus,
+  ExecutionTrigger,
+  RESOURCE_TYPE_DEV_VM,
+  TicketEventType,
+  TicketStatus,
+} from '../domain/ticket-status'
+import { CreateTicketDto, TicketContentDto } from '../dto/create-ticket.dto'
+import { ApproveTicketDto, RejectTicketDto } from '../dto/decision.dto'
+import { RetryTicketDto } from '../dto/retry.dto'
+import { UpdateTicketDto } from '../dto/update-ticket.dto'
+import { VersionDto } from '../dto/version.dto'
+import { TicketApprovalEntity } from '../entities/ticket-approval.entity'
+import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
+import { TicketEntity } from '../entities/ticket.entity'
+import { ProvisionQueueService } from '../queue/provision-queue.service'
+import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
+import { provisionJobId } from '../resource-ticket.constants'
+import { EventActor, TicketEventService, truncateMessage } from './ticket-event.service'
+import { TicketQueryService } from './ticket-query.service'
+import { TicketView, toTicketView } from './ticket-views'
+
+export interface SubmitResult {
+  ticket: TicketView
+  /** 同一幂等键、同一内容的重复提交：返回首次创建的工单 */
+  replayed: boolean
+}
+
+const SYSTEM_ACTOR: EventActor = { type: ActorType.SYSTEM, name: '系统' }
+
+function userActor(actor: TicketActor): EventActor {
+  return { type: ActorType.USER, id: actor.uid, name: actor.name }
+}
+
+function contentOf(source: TicketContentDto | TicketEntity) {
+  return { spec: source.spec, osImage: source.osImage, durationDays: source.durationDays, purpose: source.purpose }
+}
+
+function assertAllowed(decision: Decision): void {
+  if (!decision.ok)
+    throw new BusinessException(ErrorEnum[decision.reason])
+}
+
+function isDuplicateEntry(error: unknown): boolean {
+  if (!(error instanceof QueryFailedError))
+    return false
+  const driverError = (error as QueryFailedError & { driverError?: { code?: string } }).driverError
+  return driverError?.code === 'ER_DUP_ENTRY'
+}
+
+/**
+ * 工单命令（KTD4/KTD5/KTD9）：每个命令在一个事务内先对工单行做带 version 的条件更新，
+ * 影响 0 行即区分“不可见/状态冲突/版本冲突/轮次上限”回滚；子记录与审计事件同事务写入；
+ * 需要开通时在事务提交后入队，入队失败只记录、交给对账器补投。
+ */
+@Injectable()
+export class TicketCommandService {
+  private readonly logger = new Logger(TicketCommandService.name)
+
+  constructor(
+    @InjectEntityManager() private readonly em: EntityManager,
+    private readonly queries: TicketQueryService,
+    private readonly events: TicketEventService,
+    private readonly provisionQueue: ProvisionQueueService,
+    @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
+  ) {}
+
+  async submit(actor: TicketActor, dto: CreateTicketDto): Promise<SubmitResult> {
+    assertAllowed(evaluateSubmit(actor))
+    const hash = ticketPayloadHash(dto)
+    try {
+      const ticketId = await this.em.transaction(async (manager) => {
+        const result = await manager.insert(TicketEntity, {
+          applicantId: actor.uid,
+          applicantName: actor.name,
+          applicantDeptId: actor.deptId,
+          applicantDeptName: actor.deptName ?? '',
+          resourceType: RESOURCE_TYPE_DEV_VM,
+          ...contentOf(dto),
+          status: TicketStatus.PENDING_APPROVAL,
+          version: 1,
+          clientRequestId: dto.clientRequestId,
+          clientRequestHash: hash,
+          currentRound: 0,
+          submittedAt: new Date(),
+        })
+        const id = Number(result.identifiers[0].id)
+        await this.events.append(manager, {
+          ticketId: id,
+          eventType: TicketEventType.SUBMITTED,
+          actor: userActor(actor),
+          toStatus: TicketStatus.PENDING_APPROVAL,
+          detail: contentOf(dto),
+        })
+        return id
+      })
+      return { ticket: await this.viewOf(actor, ticketId), replayed: false }
+    }
+    catch (error) {
+      if (!isDuplicateEntry(error))
+        throw error
+      // 并发的同键提交会等待首个插入提交后才得到唯一键冲突，此时可以读到已提交的工单
+      const existing = await this.em.findOneBy(TicketEntity, { applicantId: actor.uid, clientRequestId: dto.clientRequestId })
+      if (!existing)
+        throw error
+      if (existing.clientRequestHash !== hash)
+        throw new BusinessException(ErrorEnum.TICKET_IDEMPOTENCY_CONFLICT)
+      return { ticket: toTicketView(existing, actor, this.config.maxRounds), replayed: true }
+    }
+  }
+
+  async edit(actor: TicketActor, id: number, dto: UpdateTicketDto): Promise<TicketView> {
+    const ticket = await this.queries.findVisible(actor, id)
+    assertAllowed(evaluateAction(actor, ticket, TicketAction.EDIT, this.config.maxRounds))
+    const before = contentOf(ticket)
+    await this.em.transaction(async (manager) => {
+      await this.transitionTicket(manager, id, TicketTransition.EDIT, dto.version, contentOf(dto))
+      await this.events.append(manager, {
+        ticketId: id,
+        eventType: TicketEventType.UPDATED,
+        actor: userActor(actor),
+        fromStatus: TicketStatus.PENDING_APPROVAL,
+        toStatus: TicketStatus.PENDING_APPROVAL,
+        detail: { before, after: contentOf(dto), version: dto.version + 1 },
+      })
+    })
+    return this.viewOf(actor, id)
+  }
+
+  async withdraw(actor: TicketActor, id: number, dto: VersionDto): Promise<TicketView> {
+    const ticket = await this.queries.findVisible(actor, id)
+    assertAllowed(evaluateAction(actor, ticket, TicketAction.WITHDRAW, this.config.maxRounds))
+    await this.em.transaction(async (manager) => {
+      await this.transitionTicket(manager, id, TicketTransition.WITHDRAW, dto.version, { decidedAt: new Date() })
+      await this.events.append(manager, {
+        ticketId: id,
+        eventType: TicketEventType.WITHDRAWN,
+        actor: userActor(actor),
+        fromStatus: TicketStatus.PENDING_APPROVAL,
+        toStatus: TicketStatus.WITHDRAWN,
+      })
+    })
+    return this.viewOf(actor, id)
+  }
+
+  async approve(actor: TicketActor, id: number, dto: ApproveTicketDto): Promise<TicketView> {
+    const ticket = await this.queries.findVisible(actor, id)
+    assertAllowed(evaluateAction(actor, ticket, TicketAction.APPROVE, this.config.maxRounds))
+    const executionId = await this.em.transaction(async (manager) => {
+      const now = new Date()
+      await this.transitionTicket(manager, id, TicketTransition.APPROVE, dto.version, {
+        currentRound: 1,
+        decidedAt: now,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+      })
+      await manager.insert(TicketApprovalEntity, {
+        ticketId: id,
+        approverId: actor.uid,
+        approverName: actor.name,
+        approverDeptId: actor.deptId,
+        decision: ApprovalDecision.APPROVED,
+        comment: dto.comment || null,
+        ticketVersion: dto.version,
+      })
+      await this.events.append(manager, {
+        ticketId: id,
+        eventType: TicketEventType.APPROVED,
+        actor: userActor(actor),
+        fromStatus: TicketStatus.PENDING_APPROVAL,
+        toStatus: TicketStatus.PROVISIONING,
+        detail: { comment: dto.comment || null, version: dto.version },
+      })
+      return this.createExecution(manager, id, 1, ExecutionTrigger.APPROVAL, actor, now)
+    })
+    await this.enqueueAfterCommit(id, executionId)
+    return this.viewOf(actor, id)
+  }
+
+  async reject(actor: TicketActor, id: number, dto: RejectTicketDto): Promise<TicketView> {
+    const ticket = await this.queries.findVisible(actor, id)
+    assertAllowed(evaluateAction(actor, ticket, TicketAction.REJECT, this.config.maxRounds))
+    await this.em.transaction(async (manager) => {
+      await this.transitionTicket(manager, id, TicketTransition.REJECT, dto.version, { decidedAt: new Date() })
+      await manager.insert(TicketApprovalEntity, {
+        ticketId: id,
+        approverId: actor.uid,
+        approverName: actor.name,
+        approverDeptId: actor.deptId,
+        decision: ApprovalDecision.REJECTED,
+        comment: dto.comment,
+        ticketVersion: dto.version,
+      })
+      await this.events.append(manager, {
+        ticketId: id,
+        eventType: TicketEventType.REJECTED,
+        actor: userActor(actor),
+        fromStatus: TicketStatus.PENDING_APPROVAL,
+        toStatus: TicketStatus.REJECTED,
+        detail: { comment: dto.comment, version: dto.version },
+      })
+    })
+    return this.viewOf(actor, id)
+  }
+
+  async retry(actor: TicketActor, id: number, dto: RetryTicketDto): Promise<TicketView> {
+    const ticket = await this.queries.findVisible(actor, id)
+    assertAllowed(evaluateAction(actor, ticket, TicketAction.RETRY, this.config.maxRounds))
+    const newRound = dto.expectedRound + 1
+    const executionId = await this.em.transaction(async (manager) => {
+      const now = new Date()
+      await this.transitionTicket(
+        manager,
+        id,
+        TicketTransition.RETRY,
+        null,
+        { currentRound: newRound, lastErrorCode: null, lastErrorMessage: null, finishedAt: null },
+        dto.expectedRound,
+      )
+      await this.events.append(manager, {
+        ticketId: id,
+        eventType: TicketEventType.RETRY_REQUESTED,
+        actor: userActor(actor),
+        fromStatus: TicketStatus.PROVISION_FAILED,
+        toStatus: TicketStatus.PROVISIONING,
+        detail: { roundNo: newRound },
+      })
+      return this.createExecution(manager, id, newRound, ExecutionTrigger.MANUAL_RETRY, actor, now)
+    })
+    await this.enqueueAfterCommit(id, executionId)
+    return this.viewOf(actor, id)
+  }
+
+  /**
+   * 带条件的状态迁移：状态必须在迁移表允许的起始集合内；给定 expectedVersion 时版本必须一致；
+   * 重试另需当前轮次等于页面看到的轮次且小于上限。影响 0 行即回滚并给出具体原因。
+   */
+  private async transitionTicket(
+    manager: EntityManager,
+    id: number,
+    transition: TicketTransition,
+    expectedVersion: number | null,
+    patch: QueryDeepPartialEntity<TicketEntity>,
+    expectedRound?: number,
+  ): Promise<void> {
+    const qb = manager
+      .createQueryBuilder()
+      .update(TicketEntity)
+      .set({ ...patch, status: transitionTarget(transition), version: () => 'version + 1' })
+      .where('id = :id', { id })
+      .andWhere('status IN (:...fromStatuses)', { fromStatuses: transitionSource(transition) })
+    if (expectedVersion !== null)
+      qb.andWhere('version = :expectedVersion', { expectedVersion })
+    if (expectedRound !== undefined) {
+      qb.andWhere('current_round = :expectedRound', { expectedRound })
+        .andWhere('current_round < :maxRounds', { maxRounds: this.config.maxRounds })
+    }
+    const result = await qb.execute()
+    if (result.affected !== 1)
+      throw await this.explainConflict(manager, id, transition, expectedVersion, expectedRound)
+  }
+
+  /**
+   * 条件更新影响 0 行后的原因判定。UPDATE 已等到行锁释放，随后的普通读取能看到胜出事务的提交结果。
+   * 页面看到的版本或轮次已过期统一返回 2003，提示刷新。
+   */
+  private async explainConflict(
+    manager: EntityManager,
+    id: number,
+    transition: TicketTransition,
+    expectedVersion: number | null,
+    expectedRound?: number,
+  ): Promise<BusinessException> {
+    const current = await manager.findOneBy(TicketEntity, { id })
+    if (!current)
+      return new BusinessException(ErrorEnum.TICKET_NOT_FOUND)
+    if (!transitionSource(transition).includes(current.status))
+      return new BusinessException(ErrorEnum.TICKET_STATE_CONFLICT)
+    if (transition === TicketTransition.RETRY && current.currentRound >= this.config.maxRounds)
+      return new BusinessException(ErrorEnum.TICKET_RETRY_LIMIT_REACHED)
+    if (expectedVersion !== null && current.version !== expectedVersion)
+      return new BusinessException(ErrorEnum.TICKET_VERSION_CONFLICT)
+    if (expectedRound !== undefined && current.currentRound !== expectedRound)
+      return new BusinessException(ErrorEnum.TICKET_VERSION_CONFLICT)
+    return new BusinessException(ErrorEnum.TICKET_STATE_CONFLICT)
+  }
+
+  /** 在调用方事务内创建执行轮次（唯一约束 ticket_id + round_no 兜底），并写入入队事件 */
+  private async createExecution(
+    manager: EntityManager,
+    ticketId: number,
+    roundNo: number,
+    trigger: ExecutionTrigger,
+    actor: TicketActor,
+    now: Date,
+  ): Promise<number> {
+    const result = await manager.insert(TicketExecutionEntity, {
+      ticketId,
+      roundNo,
+      trigger,
+      triggeredBy: actor.uid,
+      triggeredByName: actor.name,
+      status: ExecutionStatus.QUEUED,
+      maxAttempts: this.config.provisionAttempts,
+      failedAttempts: 0,
+      queuedAt: now,
+    })
+    const executionId = Number(result.identifiers[0].id)
+    await manager.update(TicketExecutionEntity, { id: executionId }, { jobId: provisionJobId(executionId) })
+    await manager.update(TicketEntity, { id: ticketId }, { currentExecutionId: executionId })
+    await this.events.append(manager, {
+      ticketId,
+      eventType: TicketEventType.EXECUTION_QUEUED,
+      actor: userActor(actor),
+      executionId,
+      detail: { roundNo, maxAttempts: this.config.provisionAttempts, trigger },
+    })
+    return executionId
+  }
+
+  /** 事务提交后入队；失败不回滚业务，只记录并写一条入队失败事件，等待对账器补投（KTD9） */
+  private async enqueueAfterCommit(ticketId: number, executionId: number): Promise<void> {
+    try {
+      await this.provisionQueue.enqueue(executionId)
+    }
+    catch (error) {
+      const message = truncateMessage((error as Error)?.message)
+      this.logger.error(`开通任务入队失败，等待对账补投：ticket=${ticketId} execution=${executionId} ${message}`)
+      try {
+        await this.events.append(this.em, {
+          ticketId,
+          eventType: TicketEventType.ENQUEUE_FAILED,
+          actor: SYSTEM_ACTOR,
+          executionId,
+          detail: { message },
+        })
+      }
+      catch (eventError) {
+        this.logger.error(`记录入队失败事件时出错：${(eventError as Error)?.message}`)
+      }
+    }
+  }
+
+  private async viewOf(actor: TicketActor, id: number): Promise<TicketView> {
+    return toTicketView(await this.queries.findVisible(actor, id), actor, this.config.maxRounds)
+  }
+}
