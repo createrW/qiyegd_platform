@@ -1,0 +1,16 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": "..",
+  "roots": ["<rootDir>/test/acceptance"],
+  "testRegex": ".*\\.acc-spec\\.ts$",
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^~/(.*)$": "<rootDir>/src/$1"
+  },
+  "testEnvironment": "node",
+  "maxWorkers": 1,
+  "verbose": true,
+  "testTimeout": 180000
+}

@@ -49,6 +49,67 @@ restart_backend() {
   done
 }
 
+worker_container() { "${COMPOSE[@]}" ps -aq worker; }
+
+# 强制停止 worker：先关闭该容器的自动重启，再对 worker 进程执行 kill -9（模拟崩溃，不走优雅退出）
+stop_worker_hard() {
+  local cid
+  cid="$(worker_container)"
+  [ -n "$cid" ] || die "worker 容器不存在，请先运行 scripts/devenv.sh up"
+  docker update --restart=no "$cid" >/dev/null
+  if [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "true" ]; then
+    "${COMPOSE[@]}" exec -T worker sh -c 'kill -9 $(pgrep -f "node dist/worker.js")' || true
+  fi
+  for _ in $(seq 1 20); do
+    [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "false" ] && break
+    sleep 0.5
+  done
+  [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "false" ] || die "worker 未能停止"
+  log "worker 已被 kill -9（退出码 $(docker inspect -f '{{.State.ExitCode}}' "$cid")），自动重启已关闭"
+}
+
+# 恢复自动重启策略后启动 worker，输出容器启动时间（RFC3339）
+start_worker() {
+  local cid
+  cid="$(worker_container)"
+  docker update --restart=unless-stopped "$cid" >/dev/null
+  "${COMPOSE[@]}" start worker >/dev/null
+  docker inspect -f '{{.State.StartedAt}}' "$cid"
+}
+
+crash_test() {
+  local phases="cd /workspace/backend && pnpm exec tsx test/acceptance/recovery-phases.ts"
+  local out ticket started_at
+  app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
+  "${COMPOSE[@]}" up -d api worker >/dev/null
+  in_dev "$phases assert-worker online 30000"
+
+  log "== AE8 worker 崩溃恢复 =="
+  out="$(in_dev "$phases prepare-crash")" || die "prepare-crash 失败：$out"
+  printf '%s\n' "$out"
+  ticket="$(sed -n 's/^TICKET_ID=//p' <<<"$out")"
+  stop_worker_hard
+  log "保持停止 35 秒（心跳过期 15 秒 + 两个徽标刷新周期 + 余量）"
+  sleep 35
+  in_dev "$phases assert-worker offline 5000"
+  started_at="$(start_worker)"
+  log "worker 已启动：$started_at"
+  in_dev "$phases assert-worker online 30000"
+  in_dev "$phases verify-crash $ticket $started_at"
+
+  log "== AE9 投递丢失 =="
+  stop_worker_hard
+  out="$(in_dev "$phases prepare-lost")" || die "prepare-lost 失败：$out"
+  printf '%s\n' "$out"
+  ticket="$(sed -n 's/^TICKET_ID=//p' <<<"$out")"
+  log "等待 25 秒（超过对账最小年龄 20 秒）"
+  sleep 25
+  started_at="$(start_worker)"
+  log "worker 已启动：$started_at"
+  in_dev "$phases verify-lost $ticket"
+  log "crash-test 全部通过"
+}
+
 usage() {
   cat <<'EOF'
 用法：scripts/devenv.sh <子命令>
@@ -73,7 +134,12 @@ usage() {
 测试
   test          后端单元测试
   test:int      后端集成测试（真实 MySQL/Redis，库 qiyegd_test）
+  acceptance    API 验收（针对运行中的 api + worker + 模拟云，串行）
+  crash-test    worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排
   fe:check      前端 typecheck + lint + 单测 + 构建
+
+演示
+  demo [--reset]  用真实 API 生成状态各异的演示工单（--reset 先清空工单数据）
 EOF
 }
 
@@ -121,6 +187,9 @@ case "$cmd" in
   test) in_dev "cd /workspace/backend && pnpm test" ;;
   test:int) in_dev "cd /workspace/backend && pnpm test:integration" ;;
   fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm lint && pnpm exec vp test run && pnpm build" ;;
+  acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
+  crash-test) crash_test ;;
+  demo) in_dev "cd /workspace/backend && NODE_ENV=development pnpm demo:flow $*" ;;
   help | -h | --help) usage ;;
   *)
     usage

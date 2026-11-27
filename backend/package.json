@@ -29,6 +29,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:integration": "nest build && jest --config test/jest-integration.json --runInBand",
+    "test:acceptance": "jest --config test/jest-acceptance.json --runInBand",
+    "demo:flow": "tsx scripts/demo-flow.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "doc": "compodoc -p tsconfig.json -s",
     "gen-env-types": "npx tsx scripts/genEnvTypes.ts || true",
