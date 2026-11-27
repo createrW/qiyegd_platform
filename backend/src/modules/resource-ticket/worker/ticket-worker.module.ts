@@ -6,7 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 
 import { RES_TICKET_ENTITIES } from '../entities'
 import { ProvisionQueueModule } from '../queue/provision-queue.module'
-import { assertTimingInvariants, RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
+import { assertMockCloudConfig, assertTimingInvariants, RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { WORKER_ID } from '../resource-ticket.constants'
 import { TicketEventService } from '../services/ticket-event.service'
 import { CloudProvider, CloudProviderClient } from './cloud-provider.client'
@@ -39,5 +39,7 @@ export class TicketWorkerModule implements OnModuleInit {
 
   onModuleInit(): void {
     assertTimingInvariants(this.config)
+    // 模拟云只在 api 进程注册，worker 只调用它；同样断言，使生产环境误开时两个进程都拒绝启动（计划 002 KTD1）
+    assertMockCloudConfig(this.config)
   }
 }

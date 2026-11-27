@@ -122,7 +122,7 @@ scripts/devenv.sh demo --reset   # --reset 先清空工单数据，只允许 dev
 | `RES_RECONCILE_INTERVAL_MS`（15000）/ `RES_RECONCILE_MIN_AGE_MS`（20000） | 对账扫描间隔与最小年龄 |
 | `RES_REDIS_OP_TIMEOUT_MS`（3000） | 入队与对账补投等待 Redis 的上限：超时即放弃等待（入队按失败处理并由对账补投，对账结束本次扫描并回滚），底层命令不被取消；必须小于执行租约，否则拒绝启动 |
 | `RES_EXPORT_MAX_ROWS`（5000） | 单次导出行数上限（超出返回 2009） |
-| `MOCK_CLOUD_ENABLED`（false）/ `MOCK_CLOUD_TOKEN` / `MOCK_CLOUD_BASE_URL` | 模拟云开关、内部令牌（开启时至少 32 位，否则拒绝启动）、worker 调用地址 |
+| `MOCK_CLOUD_ENABLED`（false）/ `MOCK_CLOUD_TOKEN` / `MOCK_CLOUD_BASE_URL` | 模拟云开关、内部令牌（开启时至少 32 位，否则拒绝启动）、worker 调用地址。`NODE_ENV=production`（去空白、不分大小写）时开启模拟云，api 与 worker 都拒绝启动，且没有覆盖开关。这只是误配保护：本 MVP 不支持生产运行，worker 只有调用模拟云的实现，关闭开关也没有可用的生产开通配置。`NODE_ENV` 未设置或取 `prod`、`staging` 等别名时不受保护 |
 | `THROTTLE_LIMIT`（20）/ `THROTTLE_TTL_MS`（60000） | 全局限流阈值（隔离环境设为 600） |
 
 api 与 worker 启动时校验时间参数不变量（调用超时 < 租约 < lockDuration/2；对账最小年龄 > lockDuration 等），不满足时拒绝启动。

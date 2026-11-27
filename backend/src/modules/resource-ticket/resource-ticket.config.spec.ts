@@ -1,4 +1,4 @@
-import { loadResTicketConfig, timingViolations } from './resource-ticket.config'
+import { assertMockCloudConfig, loadResTicketConfig, timingViolations } from './resource-ticket.config'
 
 describe('资源工单运行参数', () => {
   describe('等待上限 RES_REDIS_OP_TIMEOUT_MS（计划 002 KTD3）', () => {
@@ -24,5 +24,36 @@ describe('资源工单运行参数', () => {
       expect(timingViolations(equal)).toEqual([expect.stringContaining('Redis 操作等待上限 7000ms 必须小于租约 7000ms')])
       expect(timingViolations(larger)).toEqual([expect.stringContaining('Redis 操作等待上限 8000ms 必须小于租约 7000ms')])
     })
+  })
+})
+
+describe('模拟云生产环境禁开（计划 002 KTD1）', () => {
+  const TOKEN = 'mock-cloud-token-for-config-spec-0123456789'
+  const enabledConfig = () => loadResTicketConfig({ MOCK_CLOUD_ENABLED: 'true', MOCK_CLOUD_TOKEN: TOKEN })
+
+  it('covers AE1：NODE_ENV=production 且开关打开、令牌合法时拒绝启动，信息含 NODE_ENV 与 MOCK_CLOUD_ENABLED', () => {
+    expect(() => assertMockCloudConfig(enabledConfig(), { NODE_ENV: 'production' })).toThrow(/NODE_ENV=production.*MOCK_CLOUD_ENABLED/)
+  })
+
+  it.each(['Production', ' production ', 'PRODUCTION'])('大小写与空白变体 %p 同样拒绝', (value) => {
+    expect(() => assertMockCloudConfig(enabledConfig(), { NODE_ENV: value })).toThrow('NODE_ENV=production')
+  })
+
+  it('production 但开关关闭时不拒绝', () => {
+    expect(() => assertMockCloudConfig(loadResTicketConfig({}), { NODE_ENV: 'production' })).not.toThrow()
+  })
+
+  it.each(['development', 'test', undefined])('非生产取值（NODE_ENV=%p）下开关打开且令牌合法，不拒绝', (value) => {
+    expect(() => assertMockCloudConfig(enabledConfig(), { NODE_ENV: value })).not.toThrow()
+  })
+
+  it.each(['prod', 'staging'])('别名 %p 不在保护范围内，不拒绝（有意取舍：只认精确的 production）', (value) => {
+    expect(() => assertMockCloudConfig(enabledConfig(), { NODE_ENV: value })).not.toThrow()
+  })
+
+  it('开关打开但令牌过短时沿用既有错误', () => {
+    const shortToken = loadResTicketConfig({ MOCK_CLOUD_ENABLED: 'true', MOCK_CLOUD_TOKEN: 'too-short' })
+
+    expect(() => assertMockCloudConfig(shortToken, { NODE_ENV: 'development' })).toThrow('MOCK_CLOUD_TOKEN 缺失或短于 32 位')
   })
 })

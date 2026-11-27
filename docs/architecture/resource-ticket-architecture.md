@@ -191,7 +191,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | `POST /:id/reject` | `res:ticket:approve` | 驳回（携带 `version`，意见 2–500 字必填） |
 | `POST /:id/retry` | `res:ticket:retry` | 手动重试（携带 `expectedRound`） |
 
-模拟云接口（仅 `MOCK_CLOUD_ENABLED=true` 时注册，内部令牌头 `x-mock-cloud-token`，跳过 JWT 与限流，返回厂商风格原始 JSON 与真实 HTTP 状态）：`POST /api/mock-cloud/v1/instances`。
+模拟云接口（仅 `MOCK_CLOUD_ENABLED=true` 时注册；`NODE_ENV=production` 时开启会使 api 与 worker 拒绝启动，内部令牌头 `x-mock-cloud-token`，跳过 JWT 与限流，返回厂商风格原始 JSON 与真实 HTTP 状态）：`POST /api/mock-cloud/v1/instances`。
 
 业务码（追加在上游 `ErrorEnum`）：2001 不存在或无权访问、2002 状态已变化、2003 内容已被更新（版本或轮次过期）、2004 无权执行、2005 不能审批本人、2006 重试次数已达上限、2007 提交编号用于不同内容、2008 申请人无部门、2009 导出超过上限。
 
@@ -272,3 +272,4 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 - 执行租约（默认 7 秒）不续租；结果事务遇到非租约类数据库异常时租约不会立即释放，只能等租约过期后由对账器补投，恢复较慢但可收敛。对账器在持有轮次行锁的事务内访问 Redis，Redis 卡顿会延长行锁时间。未做 Redis 故障注入测试。
 - 主管能力依赖“员工 + 部门主管”双角色绑定（种子迁移按此分配菜单权限，演示数据亦如此）；只绑定 `res_manager` 的账号没有提交与重试权限。
 - 前端以 vite dev server 运行，未提供生产构建的部署配置。
+- 本 MVP 不支持生产运行。模拟云的生产禁开（`NODE_ENV=production` 且 `MOCK_CLOUD_ENABLED=true` 时 api 与 worker 拒绝启动）只防误配，不代表存在可用的生产开通配置：worker 唯一的 `CloudProvider` 实现只调用模拟云，接入真实云时须实现新的 `CloudProvider` 并重新评估这条规则。保护只认精确的 `production` 取值（去空白、不分大小写），`NODE_ENV` 未设置或取 `prod`、`staging` 等别名时不生效，属有意取舍。

@@ -111,9 +111,21 @@ export function assertTimingInvariants(cfg: ResTicketConfig): void {
     throw new Error(`[resource-ticket] 参数不满足时序不变量，拒绝启动：\n- ${violations.join('\n- ')}`)
 }
 
-/** mock 云接口开启时令牌必须存在且足够长（KTD10） */
-export function assertMockCloudConfig(cfg: ResTicketConfig): void {
-  if (cfg.mockCloud.enabled && cfg.mockCloud.token.length < MIN_MOCK_TOKEN_LENGTH) {
+/**
+ * mock 云接口开启时令牌必须存在且足够长（KTD10），且不允许在生产环境开启（计划 002 KTD1）。
+ * 本 MVP 不支持生产运行：生产禁开只让误配的进程拒绝启动，不代表存在可用的生产开通配置（worker 只有调用模拟云的实现）。
+ * 只认去空白、不分大小写后等于 production 的 NODE_ENV；未设置或 prod、staging 等别名不在保护范围内，属有意取舍。
+ * 不提供覆盖开关，否则会重新制造同一缺口。env 参数仅供测试注入。
+ */
+export function assertMockCloudConfig(cfg: ResTicketConfig, env: EnvSource = process.env): void {
+  if (!cfg.mockCloud.enabled)
+    return
+  if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
+    throw new Error(
+      '[resource-ticket] NODE_ENV=production 时不允许开启模拟云（MOCK_CLOUD_ENABLED=true），拒绝启动：本 MVP 不支持生产运行，请关闭 MOCK_CLOUD_ENABLED 或改在非生产环境运行',
+    )
+  }
+  if (cfg.mockCloud.token.length < MIN_MOCK_TOKEN_LENGTH) {
     throw new Error(
       `[resource-ticket] MOCK_CLOUD_ENABLED=true 但 MOCK_CLOUD_TOKEN 缺失或短于 ${MIN_MOCK_TOKEN_LENGTH} 位，拒绝启动`,
     )
