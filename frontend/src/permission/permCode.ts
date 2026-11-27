@@ -78,6 +78,16 @@ const _permissions = [
   'tool:storage:list',
   'tool:storage:delete',
   'upload:upload',
+  // 资源工单（迁移 1795737600001-res-ticket-seed 写入的菜单与按钮权限）
+  'res:ticket:list',
+  'res:ticket:create',
+  'res:ticket:update',
+  'res:ticket:read',
+  'res:ticket:approval',
+  'res:ticket:approve',
+  'res:ticket:retry',
+  'res:ticket:track',
+  'res:ticket:export',
 ] as const;
 
 export type PermissionType = (typeof _permissions)[number];
