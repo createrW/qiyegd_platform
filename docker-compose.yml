@@ -3,6 +3,7 @@
 # 运行在专用 colima profile `qiyegd` 中（独立 VM + 独立 Docker daemon，只挂载本项目目录），
 # 不切换宿主机全局 docker context，所有命令显式指定：
 #   DOCKER_CONTEXT=colima-qiyegd docker compose <subcommand>
+# 日常请使用 scripts/devenv.sh 封装的子命令。
 # 端口只绑定 127.0.0.1；账号口令仅用于本机开发，任何共享环境都必须替换。
 name: qiyegd
 
@@ -23,6 +24,22 @@ x-workspace-volumes: &workspace-volumes
   - pnpm_store:/pnpm-store
   # spec-first CLI 的开发者档案只存在于环境内，不写宿主机 ~/.spec-first
   - spec_first_home:/root/.spec-first
+
+# 运行时临时文件、编译缓存一律落在容器 /tmp，避免写进挂载的工作区
+x-runtime-env: &runtime-env
+  TZ: Asia/Shanghai
+  TMPDIR: /tmp
+  NODE_COMPILE_CACHE: /tmp/node-compile-cache
+  # 上游 simple-git-hooks 会在安装依赖时改写 .git/hooks；钩子改由 devenv/git-hooks 管理
+  SKIP_INSTALL_SIMPLE_GIT_HOOKS: '1'
+  # 依赖安装走 npm 官方源（上游 .npmrc 指向 npmmirror）
+  npm_config_registry: https://registry.npmjs.org/
+
+x-db-ready: &db-ready
+  mysql:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
 
 services:
   mysql:
@@ -66,18 +83,70 @@ services:
     working_dir: /workspace
     volumes: *workspace-volumes
     environment:
-      TZ: Asia/Shanghai
+      <<: *runtime-env
       QY_DB_HOST: mysql
       QY_DB_PORT: '3306'
       QY_DB_PASSWORD: ${QY_DB_PASSWORD:-qiyegd_dev_root}
       QY_REDIS_HOST: redis
       QY_REDIS_PORT: '6379'
       QY_REDIS_PASSWORD: ${QY_REDIS_PASSWORD:-qiyegd_dev_redis}
+    depends_on: *db-ready
+
+  # HTTP API（含受开关控制的 mock 云接口）。运行一次性构建产物，避免与 worker 共用 watch 输出目录
+  api:
+    <<: *dev-image
+    init: true
+    working_dir: /workspace/backend
+    command:
+      - sh
+      - -c
+      - test -f dist/main.js || { echo '[api] 缺少 dist/main.js，请先运行 scripts/devenv.sh build'; exit 1; }; exec node dist/main.js
+    volumes: *workspace-volumes
+    environment:
+      <<: *runtime-env
+      NODE_ENV: development
+    ports:
+      - '127.0.0.1:7001:7001'
+    depends_on: *db-ready
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'node', '-e', "require('node:net').connect(7001,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # 开通 worker：独立进程消费 res-provision 队列；崩溃后由重启策略拉起
+  worker:
+    <<: *dev-image
+    init: true
+    working_dir: /workspace/backend
+    command:
+      - sh
+      - -c
+      - test -f dist/worker.js || { echo '[worker] 缺少 dist/worker.js，请先运行 scripts/devenv.sh build'; exit 1; }; exec node dist/worker.js
+    volumes: *workspace-volumes
+    environment:
+      <<: *runtime-env
+      NODE_ENV: development
+    depends_on: *db-ready
+    restart: unless-stopped
+
+  # 前端 vite dev server：/api 代理到 api 服务（见 frontend/.env.development.local）
+  web:
+    <<: *dev-image
+    init: true
+    working_dir: /workspace/frontend
+    command: ['pnpm', 'dev']
+    volumes: *workspace-volumes
+    environment:
+      <<: *runtime-env
+      # 允许 compose 网络内以服务名 web 访问（E2E 容器使用），不改上游 vite 配置
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: web
+    ports:
+      - '127.0.0.1:8088:8088'
     depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - api
+    restart: unless-stopped
 
 volumes:
   mysql_data:

@@ -20,3 +20,10 @@
 graphify-out/
 .graphify/
 # spec-first:end
+
+# 隔离环境运行时产物（编译缓存、E2E 报告）
+**/node-compile-cache/
+backend/tsx-0/
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/

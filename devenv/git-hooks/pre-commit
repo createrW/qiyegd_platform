@@ -1,0 +1,59 @@
+#!/bin/sh
+# 提交前检查：在隔离环境（colima profile qiyegd）的 dev 容器里运行上游配置的 lint-staged。
+# 宿主机不安装 pnpm；lint-staged 会按每个暂存文件就近选择 backend/frontend 的配置。
+#
+# 防假通过：宿主机与容器经 virtiofs 共享 .git，连续快速的 git 写入后容器可能短暂看到旧状态，
+# 导致 lint-staged 读到空暂存区而放行。因此先比对两边看到的 HEAD 与暂存文件清单，一致后才执行。
+set -u
+
+ROOT="$(git rev-parse --show-toplevel)"
+export DOCKER_CONTEXT="${DOCKER_CONTEXT:-colima-qiyegd}"
+COMPOSE_FILE_PATH="$ROOT/docker-compose.yml"
+
+if ! docker compose -f "$COMPOSE_FILE_PATH" ps --status running --services 2>/dev/null | grep -qx dev; then
+  echo "[pre-commit] 隔离环境的 dev 容器未运行，无法执行 lint-staged。请先运行 scripts/devenv.sh up" >&2
+  exit 1
+fi
+
+# git 执行钩子时可能通过 GIT_INDEX_FILE 指向本次提交使用的索引，换算成容器内路径后一并传入
+INDEX_ARG=""
+if [ -n "${GIT_INDEX_FILE:-}" ]; then
+  case "$GIT_INDEX_FILE" in
+    /*) index_abs="$GIT_INDEX_FILE" ;;
+    *) index_abs="$ROOT/$GIT_INDEX_FILE" ;;
+  esac
+  case "$index_abs" in
+    "$ROOT"/*) INDEX_ARG="GIT_INDEX_FILE=/workspace${index_abs#"$ROOT"}" ;;
+    *)
+      echo "[pre-commit] 无法把索引路径换算到容器内：$GIT_INDEX_FILE" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+state_cmd='echo "$(git rev-parse HEAD 2>/dev/null || echo NO_HEAD) $(git diff --staged --name-only --diff-filter=ACMR | LC_ALL=C sort | cksum)"'
+
+host_state="$(sh -c "$state_cmd")"
+
+container_state() {
+  if [ -n "$INDEX_ARG" ]; then
+    docker compose -f "$COMPOSE_FILE_PATH" exec -T -e "$INDEX_ARG" dev sh -c "cd /workspace && $state_cmd"
+  else
+    docker compose -f "$COMPOSE_FILE_PATH" exec -T dev sh -c "cd /workspace && $state_cmd"
+  fi
+}
+
+tries=0
+until [ "$(container_state)" = "$host_state" ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 10 ]; then
+    echo "[pre-commit] 容器内看到的 HEAD/暂存区与宿主机不一致，拒绝放行（避免 lint-staged 空跑）" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+if [ -n "$INDEX_ARG" ]; then
+  exec docker compose -f "$COMPOSE_FILE_PATH" exec -T -e "$INDEX_ARG" dev sh -c 'cd /workspace/backend && pnpm exec lint-staged'
+fi
+exec docker compose -f "$COMPOSE_FILE_PATH" exec -T dev sh -c 'cd /workspace/backend && pnpm exec lint-staged'
