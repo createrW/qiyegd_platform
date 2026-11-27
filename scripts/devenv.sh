@@ -77,17 +77,49 @@ start_worker() {
   docker inspect -f '{{.State.StartedAt}}' "$cid"
 }
 
+E2E=(docker compose -f "$ROOT/docker-compose.yml" --profile e2e)
+
+# 首次运行在 e2e 容器内安装依赖（node_modules 位于命名卷）；浏览器已内置于官方镜像
+e2e_prepare() {
+  "${COMPOSE[@]}" up -d web >/dev/null
+  "${E2E[@]}" run --rm -T e2e sh -c 'test -d node_modules/@playwright/test || npm ci --no-audit --no-fund'
+}
+
+e2e_run() {
+  e2e_prepare
+  "${E2E[@]}" run --rm -T e2e npx playwright test tests/ticket-flow.spec.ts "$@"
+}
+
 crash_test() {
   local phases="cd /workspace/backend && pnpm exec tsx test/acceptance/recovery-phases.ts"
-  local out ticket started_at
+  local out ticket started_at with_browser=false observer_pid="" observer_status=0
+  local signal_dir="$ROOT/e2e/observer"
+  [ "${1:-}" = "--with-browser" ] && with_browser=true
   app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
   "${COMPOSE[@]}" up -d api worker >/dev/null
   in_dev "$phases assert-worker online 30000"
+
+  if $with_browser; then
+    e2e_prepare
+    rm -rf "$signal_dir" && mkdir -p "$signal_dir"
+    log "后台启动浏览器观察用例（日志：e2e/observer/observer.log）"
+    "${E2E[@]}" run --rm -T -e E2E_SIGNAL_DIR=/workspace/e2e/observer e2e \
+      npx playwright test tests/worker-restart.spec.ts --output=observer/artifacts >"$signal_dir/observer.log" 2>&1 &
+    observer_pid=$!
+    for _ in $(seq 1 240); do
+      [ -f "$signal_dir/logged-in" ] && break
+      kill -0 "$observer_pid" 2>/dev/null || { cat "$signal_dir/observer.log"; die "观察用例提前退出"; }
+      sleep 0.5
+    done
+    [ -f "$signal_dir/logged-in" ] || die "观察用例未能在 120 秒内登录"
+    log "观察用例已登录，开始 AE8"
+  fi
 
   log "== AE8 worker 崩溃恢复 =="
   out="$(in_dev "$phases prepare-crash")" || die "prepare-crash 失败：$out"
   printf '%s\n' "$out"
   ticket="$(sed -n 's/^TICKET_ID=//p' <<<"$out")"
+  $with_browser && printf '%s\n' "$ticket" >"$signal_dir/ticket-id"
   stop_worker_hard
   log "保持停止 35 秒（心跳过期 15 秒 + 两个徽标刷新周期 + 余量）"
   sleep 35
@@ -96,6 +128,13 @@ crash_test() {
   log "worker 已启动：$started_at"
   in_dev "$phases assert-worker online 30000"
   in_dev "$phases verify-crash $ticket $started_at"
+
+  if $with_browser; then
+    wait "$observer_pid" || observer_status=$?
+    cat "$signal_dir/observer.log"
+    [ "$observer_status" -eq 0 ] || die "浏览器观察用例失败（退出码 $observer_status）"
+    log "浏览器观察用例通过"
+  fi
 
   log "== AE9 投递丢失 =="
   stop_worker_hard
@@ -135,7 +174,9 @@ usage() {
   test          后端单元测试
   test:int      后端集成测试（真实 MySQL/Redis，库 qiyegd_test）
   acceptance    API 验收（针对运行中的 api + worker + 模拟云，串行）
-  crash-test    worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排
+  crash-test [--with-browser]
+                worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排；--with-browser 同时运行浏览器观察用例
+  e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）
   fe:check      前端 typecheck + lint + 单测 + 构建
 
 演示
@@ -188,7 +229,8 @@ case "$cmd" in
   test:int) in_dev "cd /workspace/backend && pnpm test:integration" ;;
   fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm lint && pnpm exec vp test run && pnpm build" ;;
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
-  crash-test) crash_test ;;
+  crash-test) crash_test "$@" ;;
+  e2e) e2e_run "$@" ;;
   demo) in_dev "cd /workspace/backend && NODE_ENV=development pnpm demo:flow $*" ;;
   help | -h | --help) usage ;;
   *)

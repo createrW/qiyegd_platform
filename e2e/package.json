@@ -1,0 +1,14 @@
+{
+  "name": "qiyegd-e2e",
+  "private": true,
+  "description": "资源工单 MVP 的浏览器 E2E：在 compose 的 e2e 服务（Playwright 官方镜像）中运行",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^22.10.0",
+    "ioredis": "^5.6.0",
+    "typescript": "^5.7.0"
+  }
+}

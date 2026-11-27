@@ -1,0 +1,186 @@
+/**
+ * 浏览器 E2E（U14）：全链路、刷新一致性、导出、越权页面、失败重试与重复点击。
+ * 每个用例使用新建工单；切换模拟云模式的用例结束时复位为 success。
+ */
+import { readFileSync } from 'node:fs'
+
+import { type Browser, expect, type Page, test } from '@playwright/test'
+
+import { Api, setMockMode, submitTicket } from '../support/api'
+import { parseCsvRows } from '../support/csv'
+import { closeRedis } from '../support/redis'
+import { buttonName, expectDetailMatchesApi, fillTicketForm, loginUI, modal, openPage, screenshot, ticketRow } from '../support/ui'
+
+test.describe.configure({ mode: 'serial' })
+
+let admin: Api
+let aEmp1: Api
+let aMgr: Api
+let bEmp1: Api
+
+async function signedIn(browser: Browser, username: string): Promise<Page> {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await loginUI(page, username)
+  return page
+}
+
+/** 等待列表接口返回后再做“不包含”断言，避免数据未加载造成误判 */
+async function openListAndWait(page: Page, hashPath: string, apiPattern: RegExp): Promise<void> {
+  const loaded = page.waitForResponse(response => apiPattern.test(response.url()) && response.request().method() === 'GET')
+  await openPage(page, hashPath)
+  await loaded
+  await expect(page.locator('.ant-table-tbody')).toBeVisible()
+}
+
+test.beforeAll(async () => {
+  ;[admin, aEmp1, aMgr, bEmp1] = await Promise.all([
+    Api.login('admin', 'a123456'),
+    Api.login('a_emp1'),
+    Api.login('a_mgr'),
+    Api.login('b_emp1'),
+  ])
+  await setMockMode(admin, 'success')
+})
+
+test.afterAll(async () => {
+  await setMockMode(admin, 'success')
+  closeRedis()
+})
+
+test('AE13：员工表单提交 → 主管在审批队列同意 → 详情页自动推进到“已开通”并显示实例信息', async ({ browser }) => {
+  const purpose = `E2E 全链路：联调环境 ${Date.now()}`
+  const employee = await signedIn(browser, 'a_emp1')
+  await openPage(employee, '/resource-ticket/my')
+  await employee.getByTestId('new-ticket').click()
+  const dialog = modal(employee, '新建申请')
+  await fillTicketForm(employee, dialog, { spec: '4 核 8G', osImage: 'Ubuntu 24.04', days: 14, purpose })
+  const submitResponse = employee.waitForResponse(response => /\/res\/tickets$/.test(response.url()) && response.request().method() === 'POST')
+  await dialog.getByRole('button', { name: buttonName('提交') }).click()
+  const id: number = (await (await submitResponse).json()).data.ticket.id
+  await expect(employee.locator('.ant-message')).toContainText('已提交')
+  await expect(ticketRow(employee, id)).toContainText('待审批')
+  await screenshot(employee, 'ae13-01-employee-submitted')
+
+  await employee.getByTestId(`ticket-link-${id}`).click()
+  await expect(employee.getByTestId('ticket-status')).toHaveText('待审批')
+
+  const manager = await signedIn(browser, 'a_mgr')
+  await openListAndWait(manager, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
+  const row = ticketRow(manager, id)
+  await expect(row).toContainText(purpose)
+  await expect(row).toContainText('张三')
+  await screenshot(manager, 'ae13-02-manager-approval-queue')
+  await row.getByRole('button', { name: buttonName('同意') }).click()
+  await modal(manager, /同意申请/).getByRole('button', { name: buttonName('同意') }).click()
+  await expect(manager.locator('.ant-message')).toContainText('已同意')
+
+  // 员工详情页不需手动刷新：待审批 10 秒轮询，开通中 2 秒轮询
+  await expect(employee.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
+  await expect(employee.getByTestId('instance-id')).toHaveText(/^i-[0-9a-f]{16}$/)
+  await expect(employee.locator('.ant-timeline')).toContainText('开通完成')
+  await screenshot(employee, 'ae13-03-employee-detail-provisioned')
+  await expectDetailMatchesApi(employee, aEmp1, id)
+})
+
+test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和接口一致；终态后刷新仍一致', async ({ browser }) => {
+  const page = await signedIn(browser, 'a_emp1')
+  // timeout 模式：第 1 次尝试 5 秒超时，退避 3 秒后第 2 次以同一幂等键拿到实例，开通过程约 8 秒
+  await setMockMode(admin, 'timeout')
+  try {
+    const ticket = await submitTicket(aEmp1, `E2E 刷新一致性 ${Date.now()}`, aMgr)
+    await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
+    await expect(page.getByTestId('ticket-status')).toHaveText('开通中')
+    await page.reload()
+    const during = await expectDetailMatchesApi(page, aEmp1, ticket.id)
+    expect(during.ticket.status).toBe('PROVISIONING')
+    await screenshot(page, 'ae8-01-refresh-during-provisioning')
+
+    await expect(page.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
+    await page.reload()
+    const after = await expectDetailMatchesApi(page, aEmp1, ticket.id)
+    expect(after.ticket.status).toBe('PROVISIONED')
+    expect(after.executions[0].attempts.map((attempt: any) => [attempt.status, attempt.errorCode])).toEqual([
+      ['FAILED', 'PROVIDER_TIMEOUT'],
+      ['SUCCEEDED', null],
+    ])
+    await screenshot(page, 'ae8-02-refresh-after-provisioned')
+  }
+  finally {
+    await setMockMode(admin, 'success')
+  }
+})
+
+test('主管在追踪页导出 CSV 成功下载，文件内容只含本部门工单', async ({ browser }) => {
+  const page = await signedIn(browser, 'a_mgr')
+  await openListAndWait(page, '/resource-ticket/track', /\/res\/tickets\?/)
+  await expect(page.locator('.ant-table-row').first()).toBeVisible()
+  const downloading = page.waitForEvent('download')
+  await page.getByTestId('export-csv').click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toMatch(/^resource-tickets-\d{8}-\d{6}\.csv$/)
+  const text = readFileSync((await download.path())!, 'utf8')
+  expect(text.charCodeAt(0)).toBe(0xFEFF)
+  const rows = parseCsvRows(text)
+  expect(rows.length).toBeGreaterThan(0)
+  expect(new Set(rows.map(row => row[2]))).toEqual(new Set(['研发一部（A）']))
+  await expect(page.locator('.ant-message')).toContainText('导出完成')
+  await screenshot(page, 'export-01-manager-track-export')
+})
+
+test('AE1：A 主管的审批队列与追踪页看不到 B 部门工单，直接访问 B 工单详情显示“工单不存在或无权访问”', async ({ browser }) => {
+  const bTicket = await submitTicket(bEmp1, `E2E 越权：B 部门工单 ${Date.now()}`)
+  const page = await signedIn(browser, 'a_mgr')
+
+  await openListAndWait(page, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
+  await expect(page.getByTestId(`ticket-link-${bTicket.id}`)).toHaveCount(0)
+
+  await openListAndWait(page, '/resource-ticket/track', /\/res\/tickets\?/)
+  await expect(page.locator('.ant-table-row').first()).toBeVisible()
+  await expect(page.getByTestId(`ticket-link-${bTicket.id}`)).toHaveCount(0)
+
+  await openPage(page, `/resource-ticket/detail?id=${bTicket.id}`)
+  await expect(page.getByTestId('ticket-not-found')).toContainText('工单不存在或无权访问')
+  await screenshot(page, 'ae1-01-cross-dept-detail-not-found')
+})
+
+test('AE6：模拟云失败后详情页显示失败原因与重试按钮；切回 success 点击重试，最终“已开通”', async ({ browser }) => {
+  const page = await signedIn(browser, 'a_emp1')
+  await setMockMode(admin, 'fail')
+  try {
+    const ticket = await submitTicket(aEmp1, `E2E 失败重试 ${Date.now()}`, aMgr)
+    await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
+    await expect(page.getByTestId('ticket-status')).toHaveText('开通失败', { timeout: 45_000 })
+    await expect(page.getByTestId('failure-reason')).toContainText('PROVIDER_UNAVAILABLE')
+    await expect(page.getByTestId('action-retry')).toBeVisible()
+    await screenshot(page, 'ae6-01-failed-reason-and-retry')
+
+    await setMockMode(admin, 'success')
+    await page.getByTestId('action-retry').click()
+    await page.locator('.ant-modal-confirm').getByRole('button', { name: '确认重试' }).click()
+    await expect(page.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
+    await expect(page.locator('.ant-timeline')).toContainText('本轮开通失败')
+    await expect(page.locator('.ant-timeline')).toContainText('发起重试')
+    await expect(page.getByTestId('action-retry')).toHaveCount(0)
+    await screenshot(page, 'ae6-02-retried-and-provisioned')
+  }
+  finally {
+    await setMockMode(admin, 'success')
+  }
+})
+
+test('表单重复快速点击“提交”只生成 1 张工单', async ({ browser }) => {
+  const purpose = `E2E 重复点击 ${Date.now()}`
+  const page = await signedIn(browser, 'a_emp1')
+  await openPage(page, '/resource-ticket/my')
+  await page.getByTestId('new-ticket').click()
+  const dialog = modal(page, '新建申请')
+  await fillTicketForm(page, dialog, { spec: '2 核 4G', osImage: 'Debian 12', days: 7, purpose })
+  await dialog.getByRole('button', { name: buttonName('提交') }).dblclick()
+  await expect(page.locator('.ant-message')).toContainText('已提交')
+  await expect(dialog).toBeHidden()
+
+  const mine = await aEmp1.get('/res/tickets/mine?page=1&pageSize=100')
+  expect(mine.data.items.filter((item: any) => item.purpose === purpose)).toHaveLength(1)
+  await screenshot(page, 'double-submit-01-single-ticket')
+})

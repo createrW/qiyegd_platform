@@ -148,6 +148,29 @@ services:
       - api
     restart: unless-stopped
 
+  # 浏览器 E2E（按需，profile e2e）：Playwright 官方镜像，版本与 e2e/package.json 中的 @playwright/test 一致
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    profiles: ['e2e']
+    init: true
+    ipc: host
+    working_dir: /workspace/e2e
+    volumes:
+      - ./:/workspace
+      - e2e_node_modules:/workspace/e2e/node_modules
+    environment:
+      TZ: Asia/Shanghai
+      TMPDIR: /tmp
+      npm_config_registry: https://registry.npmjs.org/
+      E2E_BASE_URL: http://web:8088
+      E2E_API_BASE: http://api:7001/api
+      E2E_EVIDENCE_DIR: /workspace/docs/validation/2026-11-27-e2e
+      QY_REDIS_HOST: redis
+      QY_REDIS_PORT: '6379'
+      QY_REDIS_PASSWORD: ${QY_REDIS_PASSWORD:-qiyegd_dev_redis}
+    depends_on:
+      - web
+
 volumes:
   mysql_data:
   redis_data:
@@ -159,3 +182,4 @@ volumes:
   fe_pkg_http2_proxy_nm:
   fe_pkg_msw_nm:
   fe_pkg_tinymce_nm:
+  e2e_node_modules:
