@@ -4,6 +4,7 @@
 import { Provider } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { TypeOrmModule } from '@nestjs/typeorm'
+import { EntityClassOrSchema } from '@nestjs/typeorm/dist/interfaces/entity-class-or-schema.type'
 
 import { MockCloudInstanceEntity } from '~/modules/mock-cloud/entities/mock-cloud-instance.entity'
 import { MockCloudRequestEntity } from '~/modules/mock-cloud/entities/mock-cloud-request.entity'
@@ -32,23 +33,28 @@ export function testConfig(overrides: Partial<ResTicketConfig> = {}): ResTicketC
   return { ...loadResTicketConfig({}), ...overrides }
 }
 
+/** 连接 qiyegd_test 的 TypeORM 根模块；需要上游实体（如参数配置）时通过 extraEntities 追加 */
+export function testTypeOrmModule(extraEntities: EntityClassOrSchema[] = []) {
+  return TypeOrmModule.forRoot({
+    type: 'mysql',
+    host: process.env.QY_DB_HOST || 'mysql',
+    port: Number(process.env.QY_DB_PORT || 3306),
+    username: 'root',
+    password: process.env.QY_DB_PASSWORD,
+    database: TEST_DB,
+    entities: [...RES_ENTITIES, ...extraEntities],
+    synchronize: false,
+    logging: false,
+  })
+}
+
 export async function createTicketTestingModule(
   providers: Provider[],
   options: { config?: Partial<ResTicketConfig>, imports?: any[] } = {},
 ): Promise<TestingModule> {
   return Test.createTestingModule({
     imports: [
-      TypeOrmModule.forRoot({
-        type: 'mysql',
-        host: process.env.QY_DB_HOST || 'mysql',
-        port: Number(process.env.QY_DB_PORT || 3306),
-        username: 'root',
-        password: process.env.QY_DB_PASSWORD,
-        database: TEST_DB,
-        entities: RES_ENTITIES,
-        synchronize: false,
-        logging: false,
-      }),
+      testTypeOrmModule(),
       TypeOrmModule.forFeature(RES_ENTITIES),
       ...(options.imports ?? []),
     ],

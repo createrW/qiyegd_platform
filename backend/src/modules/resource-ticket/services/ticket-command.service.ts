@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { InjectEntityManager } from '@nestjs/typeorm'
-import { EntityManager, QueryFailedError } from 'typeorm'
+import { EntityManager } from 'typeorm'
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
 
 import { BusinessException } from '~/common/exceptions/biz.exception'
@@ -30,6 +30,7 @@ import { TicketEntity } from '../entities/ticket.entity'
 import { ProvisionQueueService } from '../queue/provision-queue.service'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionJobId } from '../resource-ticket.constants'
+import { isDuplicateEntry } from '../utils/mysql-errors'
 import { EventActor, TicketEventService, truncateMessage } from './ticket-event.service'
 import { TicketQueryService } from './ticket-query.service'
 import { TicketView, toTicketView } from './ticket-views'
@@ -53,13 +54,6 @@ function contentOf(source: TicketContentDto | TicketEntity) {
 function assertAllowed(decision: Decision): void {
   if (!decision.ok)
     throw new BusinessException(ErrorEnum[decision.reason])
-}
-
-function isDuplicateEntry(error: unknown): boolean {
-  if (!(error instanceof QueryFailedError))
-    return false
-  const driverError = (error as QueryFailedError & { driverError?: { code?: string } }).driverError
-  return driverError?.code === 'ER_DUP_ENTRY'
 }
 
 /**

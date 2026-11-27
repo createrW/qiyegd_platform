@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify'
 
 import { ClassSerializerInterceptor, Module } from '@nestjs/common'
-import { ConfigModule } from '@nestjs/config'
+import { ConditionalModule, ConfigModule } from '@nestjs/config'
 
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core'
 import { ThrottlerGuard } from '@nestjs/throttler'
@@ -19,7 +19,9 @@ import { AuthModule } from './modules/auth/auth.module'
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard'
 import { RbacGuard } from './modules/auth/guards/rbac.guard'
 import { HealthModule } from './modules/health/health.module'
+import { MockCloudModule } from './modules/mock-cloud/mock-cloud.module'
 import { NetdiskModule } from './modules/netdisk/netdisk.module'
+import { loadResTicketConfig } from './modules/resource-ticket/resource-ticket.config'
 import { ResourceTicketModule } from './modules/resource-ticket/resource-ticket.module'
 import { SseModule } from './modules/sse/sse.module'
 import { SystemModule } from './modules/system/system.module'
@@ -68,6 +70,8 @@ import { SocketModule } from './socket/socket.module'
 
     // biz
     ResourceTicketModule,
+    // 模拟云接口仅在 MOCK_CLOUD_ENABLED=true 时注册；等环境变量文件加载后再判断
+    ConditionalModule.registerWhen(MockCloudModule, env => loadResTicketConfig(env).mockCloud.enabled),
     // end biz
 
     TodoModule,
