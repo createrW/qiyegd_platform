@@ -1,0 +1,108 @@
+/**
+ * 资源工单运行参数（计划“关键参数与不变量”）。每次调用时读取环境变量，便于测试覆盖。
+ * api 与 worker 启动时校验各自涉及的不变量，不满足即拒绝启动。
+ */
+export const RES_TICKET_CONFIG = Symbol('RES_TICKET_CONFIG')
+
+/** 环境变量来源（默认 process.env），测试中可传入普通对象 */
+export type EnvSource = Record<string, string | undefined>
+
+export interface ResTicketConfig {
+  /** 总轮次上限（首轮 + 手动重试轮次） */
+  maxRounds: number
+  /** 每轮自动尝试次数 */
+  provisionAttempts: number
+  /** 指数退避基数 */
+  backoffMs: number
+  /** 调用开通接口的超时 */
+  providerTimeoutMs: number
+  /** 执行租约时长 */
+  leaseMs: number
+  queueLockMs: number
+  queueStalledIntervalMs: number
+  queueMaxStalledCount: number
+  reconcileIntervalMs: number
+  reconcileMinAgeMs: number
+  /** 单次对账最多处理的轮次数，防止积压时一次补投过多 */
+  reconcileBatchSize: number
+  exportMaxRows: number
+  heartbeatIntervalMs: number
+  heartbeatTtlSeconds: number
+  mockCloud: {
+    enabled: boolean
+    token: string
+    baseUrl: string
+    timeoutDelayMs: number
+  }
+}
+
+function intEnv(env: EnvSource, key: string, fallback: number): number {
+  const raw = env[key]
+  if (raw === undefined || raw.trim() === '')
+    return fallback
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value <= 0)
+    throw new Error(`[resource-ticket] 环境变量 ${key} 必须是正整数，当前为 ${raw}`)
+  return value
+}
+
+function boolEnv(env: EnvSource, key: string): boolean {
+  const raw = (env[key] ?? '').trim().replace(/^["']|["']$/g, '').toLowerCase()
+  return raw === 'true' || raw === '1'
+}
+
+export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConfig {
+  return {
+    maxRounds: intEnv(env, 'RES_TICKET_MAX_ROUNDS', 3),
+    provisionAttempts: intEnv(env, 'RES_PROVISION_ATTEMPTS', 3),
+    backoffMs: intEnv(env, 'RES_PROVISION_BACKOFF_MS', 3000),
+    providerTimeoutMs: intEnv(env, 'RES_PROVIDER_TIMEOUT_MS', 5000),
+    leaseMs: intEnv(env, 'RES_PROVISION_LEASE_MS', 7000),
+    queueLockMs: intEnv(env, 'RES_QUEUE_LOCK_MS', 15000),
+    queueStalledIntervalMs: intEnv(env, 'RES_QUEUE_STALLED_INTERVAL_MS', 5000),
+    queueMaxStalledCount: 2,
+    reconcileIntervalMs: intEnv(env, 'RES_RECONCILE_INTERVAL_MS', 15000),
+    reconcileMinAgeMs: intEnv(env, 'RES_RECONCILE_MIN_AGE_MS', 20000),
+    reconcileBatchSize: 50,
+    exportMaxRows: intEnv(env, 'RES_EXPORT_MAX_ROWS', 5000),
+    heartbeatIntervalMs: 5000,
+    heartbeatTtlSeconds: 15,
+    mockCloud: {
+      enabled: boolEnv(env, 'MOCK_CLOUD_ENABLED'),
+      token: (env.MOCK_CLOUD_TOKEN ?? '').trim(),
+      baseUrl: (env.MOCK_CLOUD_BASE_URL ?? 'http://api:7001').trim().replace(/\/+$/, ''),
+      timeoutDelayMs: intEnv(env, 'MOCK_CLOUD_TIMEOUT_DELAY_MS', 6500),
+    },
+  }
+}
+
+export const MIN_MOCK_TOKEN_LENGTH = 32
+
+/** 时序不变量：调用超时 < 租约 < lockDuration/2；超时 < mock 延迟 < 超时 + 退避基数；对账最小年龄 > lockDuration */
+export function timingViolations(cfg: ResTicketConfig): string[] {
+  const violations: string[] = []
+  if (!(cfg.providerTimeoutMs < cfg.leaseMs))
+    violations.push(`调用超时 ${cfg.providerTimeoutMs}ms 必须小于租约 ${cfg.leaseMs}ms`)
+  if (!(cfg.leaseMs < cfg.queueLockMs / 2))
+    violations.push(`租约 ${cfg.leaseMs}ms 必须小于 lockDuration 的一半 ${cfg.queueLockMs / 2}ms`)
+  if (!(cfg.providerTimeoutMs < cfg.mockCloud.timeoutDelayMs && cfg.mockCloud.timeoutDelayMs < cfg.providerTimeoutMs + cfg.backoffMs))
+    violations.push(`mock 超时延迟 ${cfg.mockCloud.timeoutDelayMs}ms 必须介于调用超时 ${cfg.providerTimeoutMs}ms 与“超时 + 退避基数” ${cfg.providerTimeoutMs + cfg.backoffMs}ms 之间`)
+  if (!(cfg.reconcileMinAgeMs > cfg.queueLockMs))
+    violations.push(`对账最小年龄 ${cfg.reconcileMinAgeMs}ms 必须大于 lockDuration ${cfg.queueLockMs}ms`)
+  return violations
+}
+
+export function assertTimingInvariants(cfg: ResTicketConfig): void {
+  const violations = timingViolations(cfg)
+  if (violations.length > 0)
+    throw new Error(`[resource-ticket] 参数不满足时序不变量，拒绝启动：\n- ${violations.join('\n- ')}`)
+}
+
+/** mock 云接口开启时令牌必须存在且足够长（KTD10） */
+export function assertMockCloudConfig(cfg: ResTicketConfig): void {
+  if (cfg.mockCloud.enabled && cfg.mockCloud.token.length < MIN_MOCK_TOKEN_LENGTH) {
+    throw new Error(
+      `[resource-ticket] MOCK_CLOUD_ENABLED=true 但 MOCK_CLOUD_TOKEN 缺失或短于 ${MIN_MOCK_TOKEN_LENGTH} 位，拒绝启动`,
+    )
+  }
+}

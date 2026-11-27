@@ -1,6 +1,6 @@
 import { CSV_BOM, escapeCsvCell, toCsv } from './csv'
 
-describe('cSV 生成', () => {
+describe('生成 CSV', () => {
   it('以 = + - @ 开头的单元格前置单引号，防止公式注入', () => {
     expect(escapeCsvCell('=SUM(A1)')).toBe('"\'=SUM(A1)"')
     expect(escapeCsvCell('+1')).toBe('"\'+1"')
