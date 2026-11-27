@@ -35,7 +35,8 @@ export async function closeApiClients(): Promise<void> {
   captchaRedis = null
 }
 
-async function call<T>(method: string, path: string, body?: unknown, token?: string): Promise<ApiResult<T>> {
+/** timeoutMs 只用于故障注入等需要客户端主动放弃的场景：到时中止请求并以 TimeoutError 拒绝 */
+async function call<T>(method: string, path: string, body?: unknown, token?: string, timeoutMs?: number): Promise<ApiResult<T>> {
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     headers: {
@@ -43,6 +44,7 @@ async function call<T>(method: string, path: string, body?: unknown, token?: str
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
   })
   const text = await response.text()
   let json: { code?: number, message?: unknown, data?: T } = {}
@@ -72,16 +74,26 @@ export class ApiClient {
     return new ApiClient(username, result.data.token)
   }
 
-  request<T = any>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
-    return call<T>(method, path, body, this.token)
+  /** 跨进程复用会话（Redis 故障期间无法登录）：用之前登录得到的令牌重建客户端 */
+  static fromToken(username: string, token: string): ApiClient {
+    return new ApiClient(username, token)
   }
 
-  get<T = any>(path: string): Promise<ApiResult<T>> {
-    return this.request<T>('GET', path)
+  /** 供跨进程保存会话；调用方负责不把令牌写入日志或报告 */
+  sessionToken(): string {
+    return this.token
   }
 
-  post<T = any>(path: string, body?: unknown): Promise<ApiResult<T>> {
-    return this.request<T>('POST', path, body ?? {})
+  request<T = any>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<ApiResult<T>> {
+    return call<T>(method, path, body, this.token, timeoutMs)
+  }
+
+  get<T = any>(path: string, timeoutMs?: number): Promise<ApiResult<T>> {
+    return this.request<T>('GET', path, undefined, timeoutMs)
+  }
+
+  post<T = any>(path: string, body?: unknown, timeoutMs?: number): Promise<ApiResult<T>> {
+    return this.request<T>('POST', path, body ?? {}, timeoutMs)
   }
 
   put<T = any>(path: string, body?: unknown): Promise<ApiResult<T>> {

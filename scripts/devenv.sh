@@ -149,6 +149,159 @@ crash_test() {
   log "crash-test 全部通过"
 }
 
+# Redis 故障注入（计划 002 U2/KTD6）：宿主负责注入与复位故障，dev 容器内的阶段脚本负责业务操作、观测与断言
+REDIS_FAULT_PHASES="cd /workspace/backend && pnpm exec tsx test/acceptance/redis-fault-phases.ts"
+# 注入 acl 故障前读出的 default 用户规则（含口令哈希），只保存在本进程内存中，不输出
+REDIS_ACL_BEFORE=""
+
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
+
+# 口令经 REDISCLI_AUTH 传入 redis 容器，不出现在 redis-cli 参数与输出中
+redis_cli() { "${COMPOSE[@]}" exec -T -e REDISCLI_AUTH="${QY_REDIS_PASSWORD:-qiyegd_dev_redis}" redis redis-cli "$@"; }
+
+redis_default_acl() { redis_cli ACL LIST | tr -d '\r' | grep '^user default ' || true; }
+
+redis_wait_healthy() {
+  for _ in $(seq 1 60); do
+    [ "$(redis_cli PING 2>/dev/null | tr -d '\r')" = "PONG" ] && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+# 把 default 用户还原为注入前读出的完整规则：先撤销 -@scripting，仍不一致时按原规则整体重设，最后逐字比对
+redis_acl_restore() {
+  [ -n "$REDIS_ACL_BEFORE" ] || return 0
+  local current
+  current="$(redis_default_acl)"
+  if [ "$current" != "$REDIS_ACL_BEFORE" ]; then
+    redis_cli ACL SETUSER default +@scripting >/dev/null
+    current="$(redis_default_acl)"
+  fi
+  if [ "$current" != "$REDIS_ACL_BEFORE" ]; then
+    local rules="${REDIS_ACL_BEFORE#user default }"
+    # shellcheck disable=SC2086 # 规则需要按空格拆成多个参数
+    redis_cli ACL SETUSER default reset $rules >/dev/null
+    current="$(redis_default_acl)"
+  fi
+  if [ "$current" != "$REDIS_ACL_BEFORE" ]; then
+    log "ACL 复位后与注入前不一致，请手动检查 default 用户"
+    return 1
+  fi
+  REDIS_ACL_BEFORE=""
+  log "ACL 已复位：default 用户规则与注入前逐字一致"
+}
+
+redis_fault_inject() {
+  case "$1" in
+    stop) "${COMPOSE[@]}" stop redis >/dev/null ;;
+    pause) "${COMPOSE[@]}" pause redis >/dev/null ;;
+    acl)
+      REDIS_ACL_BEFORE="$(redis_default_acl)"
+      [ -n "$REDIS_ACL_BEFORE" ] || die "读不到 default 用户的 ACL 规则"
+      redis_cli ACL SETUSER default -@scripting >/dev/null
+      ;;
+  esac
+}
+
+redis_fault_recover() {
+  case "$1" in
+    stop) "${COMPOSE[@]}" start redis >/dev/null ;;
+    pause) "${COMPOSE[@]}" unpause redis >/dev/null ;;
+    acl) redis_acl_restore ;;
+  esac
+  redis_wait_healthy || die "Redis 未能在 30 秒内恢复"
+}
+
+redis_paused() {
+  local cid
+  cid="$("${COMPOSE[@]}" ps -aq redis)"
+  [ -n "$cid" ] && [ "$(docker inspect -f '{{.State.Paused}}' "$cid")" = "true" ]
+}
+
+# 退出时（含失败与中断）复位：恢复 Redis、还原 ACL、复位模拟云模式与开通队列
+redis_fault_cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  if redis_paused; then "${COMPOSE[@]}" unpause redis >/dev/null || true; fi
+  "${COMPOSE[@]}" start redis >/dev/null 2>&1 || true
+  if ! redis_wait_healthy; then
+    log "Redis 未恢复，请手动执行：DOCKER_CONTEXT=$DOCKER_CONTEXT docker compose unpause redis 或 start redis"
+    exit 1
+  fi
+  redis_acl_restore || status=1
+  in_dev "$REDIS_FAULT_PHASES reset" || {
+    log "模拟云模式或开通队列复位失败，请手动执行：scripts/devenv.sh redis-fault-test reset"
+    status=1
+  }
+  exit "$status"
+}
+
+# 脚本被强杀后的手动复位：注入前的规则已丢失，只能撤销本脚本加的 -@scripting
+redis_fault_reset() {
+  if redis_paused; then "${COMPOSE[@]}" unpause redis >/dev/null; fi
+  "${COMPOSE[@]}" start redis >/dev/null
+  redis_wait_healthy || die "Redis 未能在 30 秒内恢复"
+  redis_cli ACL SETUSER default +@scripting >/dev/null
+  log "default 用户当前规则：$(redis_default_acl | sed -E 's/#[0-9a-f]+/#<口令哈希>/g')"
+  in_dev "$REDIS_FAULT_PHASES reset"
+}
+
+service_restart_counts() {
+  local svc cid out=""
+  for svc in api worker; do
+    cid="$("${COMPOSE[@]}" ps -q "$svc")"
+    [ -n "$cid" ] || die "$svc 容器未在运行"
+    out+="$svc 重启 $(docker inspect -f '{{.RestartCount}}' "$cid") 次、启动于 $(docker inspect -f '{{.State.StartedAt}}' "$cid")；"
+  done
+  printf '%s' "$out"
+}
+
+redis_fault_round() {
+  local mode="$1" before after fault_at recovered_at
+  log "== Redis 故障注入：$mode =="
+  in_dev "$REDIS_FAULT_PHASES assert-online"
+  before="$(service_restart_counts)"
+  in_dev "$REDIS_FAULT_PHASES prepare $mode"
+  redis_fault_inject "$mode"
+  fault_at="$(now_ms)"
+  log "已注入故障：$mode"
+  in_dev "$REDIS_FAULT_PHASES act $mode"
+  # stop / pause 下保持故障，覆盖对账候选达到最小年龄后的至少一个对账周期，观察行锁持有情况
+  if [ "$mode" != acl ]; then in_dev "$REDIS_FAULT_PHASES sample-locks 30000"; fi
+  redis_fault_recover "$mode"
+  recovered_at="$(now_ms)"
+  log "[obs] 故障持续 $((recovered_at - fault_at))ms 后已复位（单次观测）"
+  in_dev "$REDIS_FAULT_PHASES verify $mode"
+  after="$(service_restart_counts)"
+  [ "$before" = "$after" ] || die "故障期间 api 或 worker 发生了重启：$before → $after"
+  log "[obs] api 与 worker 未重启：$after"
+  log "Redis 故障注入 $mode 通过"
+}
+
+redis_fault_test() {
+  local mode="${1:-all}" m
+  app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
+  case "$mode" in
+    reset)
+      redis_fault_reset
+      return
+      ;;
+    stop | pause | acl | all) ;;
+    *) die "未知故障模式：$mode（可选 stop、pause、acl、all、reset）" ;;
+  esac
+  log "若本脚本被强杀（kill -9），请运行 scripts/devenv.sh redis-fault-test reset 手动复位"
+  "${COMPOSE[@]}" up -d api worker >/dev/null
+  trap redis_fault_cleanup EXIT
+  trap 'exit 130' INT TERM
+  if [ "$mode" = all ]; then
+    for m in stop pause acl; do redis_fault_round "$m"; done
+  else
+    redis_fault_round "$mode"
+  fi
+  log "redis-fault-test $mode 全部通过"
+}
+
 usage() {
   cat <<'EOF'
 用法：scripts/devenv.sh <子命令>
@@ -176,6 +329,8 @@ usage() {
   acceptance    API 验收（针对运行中的 api + worker + 模拟云，串行）
   crash-test [--with-browser]
                 worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排；--with-browser 同时运行浏览器观察用例
+  redis-fault-test [stop|pause|acl|all|reset]
+                Redis 停机 / 挂起 / 撤销脚本权限的故障注入（默认 all，退出前自动复位）；reset 用于脚本被强杀后的手动复位
   e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）
   fe:check      前端 typecheck + 本次改动文件 lint + 单测 + 构建（上游 lint 基线见测试报告）
 
@@ -231,6 +386,7 @@ case "$cmd" in
   fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm exec vp lint src/api/resource-ticket src/views/resource-ticket src/permission/permCode.ts tests/resource-ticket.test.ts tests/resource-ticket-meta.test.ts && pnpm exec vp test run && pnpm build" ;;
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
   crash-test) crash_test "$@" ;;
+  redis-fault-test) redis_fault_test "$@" ;;
   e2e) e2e_run "$@" ;;
   demo) in_dev "cd /workspace/backend && NODE_ENV=development pnpm demo:flow $*" ;;
   help | -h | --help) usage ;;

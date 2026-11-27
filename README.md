@@ -103,6 +103,7 @@ scripts/devenv.sh demo --reset   # --reset 先清空工单数据，只允许 dev
 | `scripts/devenv.sh test:int` | 后端集成测试：真实 MySQL（库 `qiyegd_test`）与 Redis 独立库，覆盖并发、幂等、租约、对账、模拟云 | mysql、redis |
 | `scripts/devenv.sh acceptance` | API 验收：对运行中的 api + worker + 模拟云发真实 HTTP（越权矩阵、幂等与并发、失败重试、重复投递、全链路） | 完整栈 |
 | `scripts/devenv.sh crash-test [--with-browser]` | 对 worker 执行 `kill -9` 的崩溃恢复（AE8）与投递丢失（AE9）编排；`--with-browser` 同时运行浏览器观察用例 | 完整栈 |
+| `scripts/devenv.sh redis-fault-test [stop\|pause\|acl\|all\|reset]` | Redis 停机、挂起、撤销脚本权限三种故障注入（默认 `all`），断言最终收敛且每张工单只有一台实例，退出前自动复位；`reset` 用于脚本被强杀后的手动复位。会影响同一 Redis 上的集成测试，须与 `test:int`、`acceptance`、`crash-test` 串行 | 完整栈 |
 | `scripts/devenv.sh e2e` | Playwright 浏览器 E2E（官方镜像 `mcr.microsoft.com/playwright:v1.65.1-noble`），截图保存到 `docs/validation/2026-11-27-e2e/` | 完整栈 |
 | `scripts/devenv.sh fe:check` | 前端类型检查 + 本次改动文件 lint + 单测 + 构建 | dev 容器 |
 
