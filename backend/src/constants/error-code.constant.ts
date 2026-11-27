@@ -45,4 +45,15 @@ export enum ErrorEnum {
   OSS_FILE_OR_DIR_EXIST = '1401:当前创建的文件或目录已存在',
   OSS_NO_OPERATION_REQUIRED = '1402:无需操作',
   OSS_EXCEE_MAXIMUM_QUANTITY = '1403:已超出支持的最大处理数量',
+
+  // 资源工单
+  TICKET_NOT_FOUND = '2001:工单不存在或无权访问',
+  TICKET_STATE_CONFLICT = '2002:工单状态已变化，请刷新后重试',
+  TICKET_VERSION_CONFLICT = '2003:工单内容已被更新，请刷新后再操作',
+  TICKET_ACTION_FORBIDDEN = '2004:当前用户无权执行该操作',
+  TICKET_SELF_APPROVAL_FORBIDDEN = '2005:不能审批本人提交的申请',
+  TICKET_RETRY_LIMIT_REACHED = '2006:重试次数已达上限',
+  TICKET_IDEMPOTENCY_CONFLICT = '2007:该提交编号已用于不同内容的申请，请重新提交',
+  TICKET_APPLICANT_NO_DEPT = '2008:申请人未分配部门，无法提交申请',
+  TICKET_EXPORT_TOO_LARGE = '2009:导出数据超过上限，请缩小筛选范围',
 }

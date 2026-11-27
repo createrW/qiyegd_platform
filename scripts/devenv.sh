@@ -105,9 +105,9 @@ case "$cmd" in
     ;;
   migrate)
     in_dev "cd /workspace/backend && pnpm migration:run"
-    in_dev "cd /workspace/backend && if node -e \"process.exit(require('./package.json').scripts['seed:demo']?0:1)\"; then pnpm seed:demo; else echo '[devenv] 尚无 seed:demo 脚本，跳过'; fi"
+    in_dev "cd /workspace/backend && if node -e \"process.exit(require('./package.json').scripts['seed:demo']?0:1)\"; then NODE_ENV=development pnpm seed:demo; else echo '[devenv] 尚无 seed:demo 脚本，跳过'; fi"
     ;;
-  seed) in_dev "cd /workspace/backend && pnpm seed:demo" ;;
+  seed) in_dev "cd /workspace/backend && NODE_ENV=development pnpm seed:demo" ;;
   setup)
     ensure_infra
     "$0" install
