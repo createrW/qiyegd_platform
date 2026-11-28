@@ -263,7 +263,7 @@ colima delete --profile qiyegd --data    # 彻底移除虚拟机及其中的数�
 | `demo [--reset]` | 用真实接口生成 5 张演示工单；`--reset` 先清空工单数据 |
 | `test`、`test:int`、`acceptance` | 后端单元测试、集成测试、API 验收 |
 | `fe:check` | 前端类型检查、限定范围的 lint、单测与构建 |
-| `e2e [参数]`、`e2e:cross` | 浏览器 E2E：默认只跑 Chromium，参数透传给 Playwright；`e2e:cross` 依次跑三个引擎 |
+| `e2e [参数]`、`e2e:cross` | 浏览器 E2E：默认只跑 Chromium，参数透传给 Playwright；`e2e:cross` 依次跑三个引擎。非 Chromium 引擎的截图写到不入库的 `e2e/test-results/evidence-<引擎>/` |
 | `crash-test [--with-browser]` | worker 崩溃恢复与任务丢失两个场景 |
 | `redis-fault-test [stop\|pause\|acl\|all\|reset]` | Redis 故障注入，默认 `all`；`reset` 用于脚本被强杀后的复位 |
 | `multi-worker-test [轮数\|reset]` | 两个 worker 副本并存时的验证：对照组加 kill 组（默认 3 轮）；`reset` 用于脚本被强杀后的收尾 |
