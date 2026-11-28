@@ -245,6 +245,10 @@ describe('对账器（U10）', () => {
       cfg,
     )
 
+    // 下面靠 performance_schema 观察锁等待（MySQL 8 默认开启）；没开时在这里失败，而不是在后面误报成对账器的问题
+    const [settings] = await conn.query<mysql.RowDataPacket[]>('SELECT @@performance_schema AS enabled')
+    expect(Number(settings[0].enabled)).toBe(1)
+
     // 测试连接先锁住第一条候选：两次扫描都已取得完整的候选清单并卡在同一行上，之后才放行，
     // 保证两边确实面对同一批候选，而不是一先一后错开
     await conn.beginTransaction()
@@ -257,8 +261,15 @@ describe('对账器（U10）', () => {
     try {
       const startedAt = Date.now()
       while (waiting < 2 && !progress.settled && Date.now() - startedAt < 10_000) {
-        await new Promise(resolve => setTimeout(resolve, 20))
-        const [rows] = await conn.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS n FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'`)
+        await new Promise(resolve => setTimeout(resolve, 50))
+        // 只数被本连接持有的锁挡住的事务。不查 information_schema.innodb_trx：它的快照要距上次读取超过 0.1 秒才刷新，
+        // 轮询间隔比这短时会一直读到第一次的旧值，晚一步进入等待的那次扫描就永远数不到
+        const [rows] = await conn.query<mysql.RowDataPacket[]>(
+          `SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID) AS n
+             FROM performance_schema.data_lock_waits w
+             JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID
+            WHERE t.PROCESSLIST_ID = CONNECTION_ID()`,
+        )
         waiting = Number(rows[0].n)
       }
     }
