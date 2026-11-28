@@ -239,6 +239,9 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | 崩溃恢复 | `scripts/devenv.sh crash-test` + `backend/test/acceptance/recovery-phases.ts` | 宿主脚本对 worker 执行 `kill -9` |
 | Redis 故障注入 | `scripts/devenv.sh redis-fault-test` + `backend/test/acceptance/redis-fault-phases.ts` | 宿主脚本停止、挂起 Redis，或撤销它的脚本权限 |
 | 多副本验证 | `scripts/devenv.sh multi-worker-test` + `backend/test/acceptance/multi-worker-phases.ts` | 宿主脚本扩到两个 worker 副本，并对其中一个执行 `kill -9` |
+| SIGTERM 实验 | `scripts/devenv.sh sigterm-test` + `backend/test/acceptance/sigterm-phases.ts` | 宿主脚本在开通进行中对 worker 发 SIGTERM，或 `docker stop -t 1` 强杀后重新拉起（计划 003 U12） |
+| 健康状态实验 | `scripts/devenv.sh redis-fault-test health` | 宿主脚本挂起 Redis 60 秒，观察 `/api/readyz` 与两个容器的健康状态（计划 003 U12） |
+| 越权表 | `backend/test/support/route-table.ts`：`route-table.int-spec.ts`（集成，核对控制器元数据）+ `authz-matrix.acc-spec.ts`（验收，逐条按角色请求） | 集成测试不需要数据库；验收对运行中的 api（计划 003 U13） |
 | 浏览器 E2E | `e2e/tests/*.spec.ts` | Playwright 官方镜像 1.65.1 |
 
 登录验证码由测试从 Redis `captcha:img:<id>` 读取，产品代码中没有任何绕过开关。实际运行结果见测试报告。
