@@ -234,6 +234,53 @@ describe('对账器（U10）', () => {
     const second = await limited.reconcile()
     expect(second.results.map(result => result.executionId)).toEqual([created[2].executionId])
   })
+
+  it('两个对账器实例拿到同一批候选后并发处理（等同两个 worker 副本）：每个候选恰好补投一次、恰好一条补投事件', async () => {
+    const created = [await candidate(), await candidate(), await candidate(), await candidate()]
+    const otherReplica = new ProvisionReconcilerService(
+      moduleRef.get(EntityManager),
+      moduleRef.get(TicketEventService),
+      moduleRef.get(ProvisionQueueService),
+      moduleRef.get(SchedulerRegistry),
+      cfg,
+    )
+
+    // 测试连接先锁住第一条候选：两次扫描都已取得完整的候选清单并卡在同一行上，之后才放行，
+    // 保证两边确实面对同一批候选，而不是一先一后错开
+    await conn.beginTransaction()
+    await conn.query('SELECT id FROM res_ticket_execution WHERE id = ? FOR UPDATE', [created[0].executionId])
+    const progress = { settled: false }
+    const scans = Promise.all([reconciler.reconcile(), otherReplica.reconcile()]).finally(() => {
+      progress.settled = true
+    })
+    let waiting = 0
+    try {
+      const startedAt = Date.now()
+      while (waiting < 2 && !progress.settled && Date.now() - startedAt < 10_000) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const [rows] = await conn.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS n FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'`)
+        waiting = Number(rows[0].n)
+      }
+    }
+    finally {
+      await conn.rollback()
+      // 无论前面是否出错，都等两次扫描结束再离开用例，避免它们在数据被清理之后继续写库
+      await scans.catch(() => undefined)
+    }
+    // 两次扫描都卡在被锁住的第一条候选上；对账器若不在行锁内复核，这里就不成立
+    expect(waiting).toBe(2)
+    const reports = await scans
+
+    expect(reports.map(report => report.scanned)).toEqual([created.length, created.length])
+    for (const { ticketId, executionId } of created) {
+      // 后拿到行锁的一方在锁内复核时看到 job 已在队列，判为健康
+      expect(reports.map(report => actionOf(report, executionId)).sort()).toEqual([ReconcileAction.HEALTHY, ReconcileAction.REQUEUED])
+      expect((await events(ticketId)).map(event => event.event_type)).toEqual([TicketEventType.EXECUTION_REQUEUED])
+      expect(await (await queue.getJob(`exec-${executionId}`)).getState()).toBe('waiting')
+    }
+    expect(await queue.getJobCounts()).toMatchObject({ waiting: created.length, active: 0, delayed: 0 })
+  }, 20_000)
+
   describe('Redis 卡住时的有界等待（计划 002 U3）', () => {
     const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 

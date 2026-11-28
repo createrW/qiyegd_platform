@@ -1,0 +1,63 @@
+# scripts/devenv.sh multi-worker-test 的输出（正式运行，退出码 0）。已去除终端控制符与容器编排的进度行
+[devenv] 若本脚本被强杀（kill -9），请运行 scripts/devenv.sh multi-worker-test reset 收尾
+[multi-worker] /meta 报告在线执行器 2 个
+[devenv] == 多副本对照组：任务丢失、租约竞争、并发审批三个子场景，不杀进程 ==
+[multi-worker] 任务丢失：已审批 4 张工单并删除它们的任务（轮次 199、200、201、202），等待对账器补投
+[multi-worker] 租约竞争：4 个执行中的轮次各追加 3 个重复任务，全部被跳过（持有租约的副本：203=422f7f1dd7fd，204=422f7f1dd7fd，205=35892014cf63，206=35892014cf63）
+[multi-worker][obs] 租约竞争：timeout 模式自审批完成起持续 244ms（预算 15000ms）（单次观测）
+[multi-worker] 并发审批：已并发提交并审批 12 张工单（#291 至 #299），并为每个轮次追加 1 个重复任务
+[multi-worker][obs] 18677ms 后工单状态：PROVISIONED=20（单次观测）
+[multi-worker][obs] 尝试记录 FAILED=4，SUCCEEDED=20；各副本的尝试数 35892014cf63=12，422f7f1dd7fd=12（单次观测）
+[multi-worker][obs] 由对账器补投的轮次 4 个，其中任务丢失的 4 个（单次观测）
+[multi-worker][obs] 租约竞争：4 个轮次在 worker 日志里共有 12 条“租约仍由其他执行者持有”的跳过记录，其中 5 条来自持有租约之外的副本；另有 12 条“重复消息”跳过记录（单次观测）
+[multi-worker] /meta 报告在线执行器 2 个
+[multi-worker] 对照组通过：20 张工单各 1 台实例、1 条成功尝试
+[devenv] == 多副本 kill 组第 1 轮（第 1 次尝试）：审批后约 0ms 选定副本，预期落在第一批首次尝试执行中，其余排队 ==
+[multi-worker] /meta 报告在线执行器 2 个
+[multi-worker] 已并发提交并审批 20 张工单（#304 至 #322），模拟云为 timeout 模式
+[multi-worker][obs] 审批后 108ms：各副本持有的刚开始的首次尝试 35892014cf63=4，422f7f1dd7fd=4（单次观测）
+[multi-worker] 选择持有 4 条的副本 35892014cf63，等待宿主脚本执行 kill -9
+KILL_HOST=35892014cf63
+[multi-worker][obs] kill 之后：副本 35892014cf63 遗留执行中的尝试 第 1 次尝试 4 条；此刻各轮次状态 QUEUED=12，RUNNING=8（单次观测）
+[multi-worker][obs] timeout 模式自审批完成起持续 1037ms（预算 15000ms）（单次观测）
+[devenv] 已对副本 35892014cf63 执行 kill -9（自动重启已关闭）
+[multi-worker][obs] 13660ms 后工单状态：PROVISIONED=20（单次观测）
+[multi-worker][obs] 尝试记录 FAILED=4，INTERRUPTED=4，SUCCEEDED=20；各副本的尝试数 35892014cf63=4，422f7f1dd7fd=24（单次观测）
+[multi-worker][obs] 由对账器补投的轮次 0 个，其中任务丢失的 0 个（单次观测）
+[multi-worker][obs] 被杀副本 35892014cf63 的 4 条尝试被标记为 INTERRUPTED（单次观测）
+[multi-worker] /meta 报告在线执行器 1 个
+[multi-worker] kill 组通过：20 张工单各 1 台实例、1 条成功尝试
+[devenv] kill 组第 1 轮通过
+[devenv] == 多副本 kill 组第 2 轮（第 1 次尝试）：审批后约 5500ms 选定副本，预期落在第二批首次尝试执行中，第一批在退避等待 ==
+[multi-worker] /meta 报告在线执行器 2 个
+[multi-worker] 已并发提交并审批 20 张工单（#323 至 #342），模拟云为 timeout 模式
+[multi-worker][obs] 审批后 5701ms：各副本持有的刚开始的首次尝试 422f7f1dd7fd=4，56035f1af189=4（单次观测）
+[multi-worker] 选择持有 4 条的副本 422f7f1dd7fd，等待宿主脚本执行 kill -9
+KILL_HOST=422f7f1dd7fd
+[multi-worker][obs] kill 之后：副本 422f7f1dd7fd 遗留执行中的尝试 第 1 次尝试 4 条；此刻各轮次状态 QUEUED=4，RETRY_WAIT=8，RUNNING=8（单次观测）
+[multi-worker][obs] timeout 模式自审批完成起持续 6944ms（预算 15000ms）（单次观测）
+[devenv] 已对副本 422f7f1dd7fd 执行 kill -9（自动重启已关闭）
+[multi-worker][obs] 14619ms 后工单状态：PROVISIONED=20（单次观测）
+[multi-worker][obs] 尝试记录 FAILED=12，INTERRUPTED=4，SUCCEEDED=20；各副本的尝试数 422f7f1dd7fd=8，56035f1af189=28（单次观测）
+[multi-worker][obs] 由对账器补投的轮次 0 个，其中任务丢失的 0 个（单次观测）
+[multi-worker][obs] 被杀副本 422f7f1dd7fd 的 4 条尝试被标记为 INTERRUPTED（单次观测）
+[multi-worker] /meta 报告在线执行器 1 个
+[multi-worker] kill 组通过：20 张工单各 1 台实例、1 条成功尝试
+[devenv] kill 组第 2 轮通过
+[devenv] == 多副本 kill 组第 3 轮（第 1 次尝试）：审批后约 10500ms 选定副本，预期落在第三批首次尝试执行中，第一批已开通、第二批在退避等待 ==
+[multi-worker] /meta 报告在线执行器 2 个
+[multi-worker] 已并发提交并审批 20 张工单（#344 至 #359），模拟云为 timeout 模式
+[multi-worker][obs] 审批后 10616ms：各副本持有的刚开始的首次尝试 56035f1af189=4（单次观测）
+[multi-worker] 选择持有 4 条的副本 56035f1af189，等待宿主脚本执行 kill -9
+KILL_HOST=56035f1af189
+[multi-worker][obs] kill 之后：副本 56035f1af189 遗留执行中的尝试 第 1 次尝试 4 条；此刻各轮次状态 RETRY_WAIT=8，RUNNING=4，SUCCEEDED=8（单次观测）
+[multi-worker][obs] timeout 模式自审批完成起持续 11048ms（预算 15000ms）（单次观测）
+[devenv] 已对副本 56035f1af189 执行 kill -9（自动重启已关闭）
+[multi-worker][obs] 15616ms 后工单状态：PROVISIONED=20（单次观测）
+[multi-worker][obs] 尝试记录 FAILED=16，INTERRUPTED=4，SUCCEEDED=20；各副本的尝试数 56035f1af189=12，81812d870f00=28（单次观测）
+[multi-worker][obs] 由对账器补投的轮次 0 个，其中任务丢失的 0 个（单次观测）
+[multi-worker][obs] 被杀副本 56035f1af189 的 4 条尝试被标记为 INTERRUPTED（单次观测）
+[multi-worker] /meta 报告在线执行器 1 个
+[multi-worker] kill 组通过：20 张工单各 1 台实例、1 条成功尝试
+[devenv] kill 组第 3 轮通过
+[devenv] multi-worker-test 全部通过：对照组 1 轮，kill 组 3 轮

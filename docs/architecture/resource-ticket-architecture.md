@@ -219,6 +219,8 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | 集成测试 | `backend/test/integration/*.int-spec.ts` | 真实 MySQL（`qiyegd_test`）与 Redis 独立库 |
 | API 验收 | `backend/test/acceptance/*.acc-spec.ts` | 运行中的 api + worker + 模拟云 |
 | 崩溃恢复 | `scripts/devenv.sh crash-test` + `backend/test/acceptance/recovery-phases.ts` | 宿主脚本对 worker 执行 `kill -9` |
+| Redis 故障注入 | `scripts/devenv.sh redis-fault-test` + `backend/test/acceptance/redis-fault-phases.ts` | 宿主脚本停止、挂起 Redis，或撤销它的脚本权限 |
+| 多副本验证 | `scripts/devenv.sh multi-worker-test` + `backend/test/acceptance/multi-worker-phases.ts` | 宿主脚本扩到两个 worker 副本，并对其中一个执行 `kill -9` |
 | 浏览器 E2E | `e2e/tests/*.spec.ts` | Playwright 官方镜像 1.65.1 |
 
 登录验证码由测试从 Redis `captcha:img:<id>` 读取，产品代码中没有任何绕过开关。实际运行结果见测试报告。
@@ -276,6 +278,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 - 模拟云运行在 api 进程内，与真实云厂商的网络与失败形态不同；超时模式只模拟“客户端已放弃、服务端仍完成”的一种情况。
 - 只有一级审批与一种资源；没有配额、费用、到期回收与通知。
 - worker 并发度固定为 4；未做吞吐与容量测试，测试报告中的耗时仅为单次观测值。
+- 多个 worker 副本并存只在“2 个副本、同一台虚拟机、每轮 20 张工单”的条件下实测过（对照组与三轮 `kill -9`，见加固测试报告第 10 节）：没有出现重复开通、重复补投或残留的执行中尝试。更多副本、跨主机、网络分区、两个副本接连被杀都没有验证；“重试尝试执行中被杀”这个阶段也没有覆盖，因为现有的模拟云模式造不出停留足够久的重试。触发条件是需要按多副本部署。
 - 自动重试时间 `next_retry_at` 由数据库时间写入（`DATE_ADD(NOW(3), …)`），与对账器比较、租约判定使用同一时钟；重试事件里的时间回读自该列，`delayMs` 取退避计算值。仍按应用时间写入的只有展示用的开始、结束时间与耗时。另外，`updated_at` 由 TypeORM 以不带精度的 `CURRENT_TIMESTAMP` 更新，秒以下被截断，对账最小年龄（20 秒）因此有不到 1 秒的误差。
 - 执行租约（默认 7 秒）不续租；结果事务遇到非租约类数据库异常时租约不会立即释放，只能等租约过期后由对账器补投，恢复较慢但可收敛。对账器仍在持有轮次行锁的事务内访问 Redis，但受等待上限约束：故障注入实测中，Redis 停机或挂起时的持锁从超过 23 秒降到约 3.4–3.9 秒（单次观测，见加固测试报告第 3、4 节）。把 Redis 访问移出行锁（拆事务）没有做，会改变“补投与事件同事务”的原子性；重新评估的触发条件是复测持锁仍明显超出等待上限。
 - 补投或入队因超过等待上限被放弃后，滞留在 ioredis 离线队列或 socket 中的命令可能在 Redis 恢复后迟到成功。此时 job 照常被处理、工单正常开通，但已回滚的事务里没有 `EXECUTION_REQUEUED` 事件，审计时间线缺少这一条；入队迟到成功时则是先有 `ENQUEUE_FAILED`、随后直接出现尝试记录。两种情况都只开通一次（固定 jobId 与按工单的幂等键去重），故障注入实测中已出现前一种。

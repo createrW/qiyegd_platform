@@ -41,7 +41,7 @@
 | 事务、并发、幂等、租约、对账、队列 | `scripts/devenv.sh test:int` |
 | 接口行为、权限、业务码 | `scripts/devenv.sh acceptance` |
 | 前端页面与接口封装 | `scripts/devenv.sh fe:check`，再加 `scripts/devenv.sh e2e` |
-| worker 的执行与恢复 | `scripts/devenv.sh crash-test`，涉及 Redis 时再加 `scripts/devenv.sh redis-fault-test` |
+| worker 的执行与恢复 | `scripts/devenv.sh crash-test`；涉及 Redis 时再加 `scripts/devenv.sh redis-fault-test`，涉及租约、对账或多副本时再加 `scripts/devenv.sh multi-worker-test` |
 | `scripts/devenv.sh` 与 `devenv/` | `/bin/bash -n scripts/devenv.sh`，并实际运行改到的子命令 |
 
 只跑一个测试文件或一个用例：
@@ -51,7 +51,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"
 scripts/devenv.sh e2e -g "重复快速点击"
 ```
 
-验收、崩溃恢复、故障注入与 E2E 共享模拟云模式等全局状态，只能串行运行。
+验收、崩溃恢复、故障注入、多副本验证与 E2E 共享模拟云模式等全局状态，只能串行运行。
 
 ## 提交与 Pull Request
 

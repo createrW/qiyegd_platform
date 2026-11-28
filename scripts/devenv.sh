@@ -372,6 +372,142 @@ redis_fault_test() {
   log "redis-fault-test $mode 全部通过"
 }
 
+# 多 worker 副本验证（计划 002 U8/KTD8）：宿主负责扩缩副本与 kill -9，dev 容器内的阶段脚本负责业务操作与断言。
+# 不复用单副本假设的 worker_container / stop_worker_hard
+MULTI_WORKER_PHASES="cd /workspace/backend && pnpm exec tsx test/acceptance/multi-worker-phases.ts"
+# kill 组里在后台运行的 prepare 阶段：进程号与它的输出文件（宿主机临时文件）
+MULTI_WORKER_PREP_PID=""
+MULTI_WORKER_PREP_OUT=""
+
+running_worker_ids() { "${COMPOSE[@]}" ps -q worker; }
+
+scale_workers() { "${COMPOSE[@]}" up -d --no-recreate --scale "worker=$1" worker >/dev/null; }
+
+# 退出时（含失败与中断）收尾：只留一个运行中的 worker，所有 worker 容器恢复重启策略，模拟云模式与队列复位
+multi_worker_cleanup() {
+  local status=$? cid
+  trap - EXIT INT TERM
+  if [ -n "$MULTI_WORKER_PREP_PID" ]; then kill "$MULTI_WORKER_PREP_PID" 2>/dev/null || true; fi
+  if [ -n "$MULTI_WORKER_PREP_OUT" ]; then rm -f "$MULTI_WORKER_PREP_OUT"; fi
+  # 先移除已停止的副本，否则缩容时 compose 可能保留它而移除运行中的那个
+  for cid in $("${COMPOSE[@]}" ps -aq --status exited worker 2>/dev/null); do docker rm -f "$cid" >/dev/null || true; done
+  scale_workers 1 || status=1
+  for cid in $("${COMPOSE[@]}" ps -aq worker); do docker update --restart=unless-stopped "$cid" >/dev/null || status=1; done
+  if [ "$(running_worker_ids | wc -l | tr -d ' ')" != 1 ]; then
+    log "收尾后运行中的 worker 不是恰好 1 个，请运行 scripts/devenv.sh ps 检查"
+    status=1
+  fi
+  in_dev "$MULTI_WORKER_PHASES reset" || {
+    log "模拟云模式或队列复位失败，请在后台“参数配置”中把模拟云模式改回 success，并重启 api 与 worker"
+    status=1
+  }
+  exit "$status"
+}
+
+# 把各副本自 $1（RFC3339）以来的日志加上主机名前缀写进 dev 容器，供 verify control 核对租约竞争的跳过记录
+multi_worker_collect_logs() {
+  local cid host
+  for cid in $(running_worker_ids); do
+    host="$(docker inspect -f '{{.Config.Hostname}}' "$cid")"
+    docker logs --since "$1" "$cid" 2>&1 | sed "s/^/${host} /"
+  done | "${COMPOSE[@]}" exec -T dev sh -c 'cat > /tmp/multi-worker-worker.log'
+}
+
+multi_worker_control() {
+  local since
+  log "== 多副本对照组：任务丢失、租约竞争、并发审批三个子场景，不杀进程 =="
+  # 用容器内的时钟取起点：宿主机与虚拟机的时钟可能有偏差
+  since="$(in_dev 'date -u +%Y-%m-%dT%H:%M:%SZ')"
+  in_dev "$MULTI_WORKER_PHASES prepare control"
+  multi_worker_collect_logs "$since"
+  in_dev "$MULTI_WORKER_PHASES verify control"
+}
+
+# 后台 prepare 阶段已经输出的被杀副本主机名（还没输出时为空）
+multi_worker_kill_host() { awk -F= '/^KILL_HOST=/ { print $2; exit }' "$MULTI_WORKER_PREP_OUT"; }
+
+multi_worker_kill_round() {
+  local round="$1" attempt kill_host cid target rc delay phase
+  # 两个副本共 8 个执行槽，timeout 模式下每次首次尝试约 5 秒，20 张工单分三批开始。
+  # 三轮的 kill 依次落在三批上（审批完成后的毫秒数），第四轮起循环
+  case $(((round - 1) % 3)) in
+    0) delay=0 phase="第一批首次尝试执行中，其余排队" ;;
+    1) delay=5500 phase="第二批首次尝试执行中，第一批在退避等待" ;;
+    *) delay=10500 phase="第三批首次尝试执行中，第一批已开通、第二批在退避等待" ;;
+  esac
+  for attempt in 1 2 3; do
+    log "== 多副本 kill 组第 $round 轮（第 $attempt 次尝试）：审批后约 ${delay}ms 选定副本，预期落在${phase} =="
+    scale_workers 2
+    in_dev "$MULTI_WORKER_PHASES assert-worker-count 2"
+
+    # prepare 输出 KILL_HOST 之后原地等待 kill 标记，期间模拟云保持 timeout 模式；这里一拿到主机名就动手
+    : >"$MULTI_WORKER_PREP_OUT"
+    in_dev "$MULTI_WORKER_PHASES prepare kill $delay" >"$MULTI_WORKER_PREP_OUT" 2>&1 &
+    MULTI_WORKER_PREP_PID=$!
+    kill_host="$(multi_worker_kill_host)"
+    while [ -z "$kill_host" ] && kill -0 "$MULTI_WORKER_PREP_PID" 2>/dev/null; do
+      sleep 0.2
+      kill_host="$(multi_worker_kill_host)"
+    done
+    # 进程可能在上一次读取之后才写出主机名并退出，退出后再读一次；仍然为空就是 prepare 自己失败了
+    [ -n "$kill_host" ] || kill_host="$(multi_worker_kill_host)"
+    if [ -z "$kill_host" ]; then
+      rc=0
+      wait "$MULTI_WORKER_PREP_PID" || rc=$?
+      MULTI_WORKER_PREP_PID=""
+      cat "$MULTI_WORKER_PREP_OUT"
+      die "prepare kill 没有给出要杀的副本（退出码 ${rc}）"
+    fi
+
+    target=""
+    for cid in $(running_worker_ids); do
+      if [ "$(docker inspect -f '{{.Config.Hostname}}' "$cid")" = "$kill_host" ]; then target="$cid"; fi
+    done
+    [ -n "$target" ] || die "找不到主机名为 $kill_host 的 worker 副本"
+    docker update --restart=no "$target" >/dev/null
+    docker exec "$target" sh -c 'kill -9 $(pgrep -f "node dist/worker.js")' || true
+    "${COMPOSE[@]}" exec -T dev touch /tmp/multi-worker.killed
+    rc=0
+    wait "$MULTI_WORKER_PREP_PID" || rc=$?
+    MULTI_WORKER_PREP_PID=""
+    cat "$MULTI_WORKER_PREP_OUT"
+    log "已对副本 $kill_host 执行 kill -9（自动重启已关闭）"
+
+    if [ "$rc" -eq 0 ]; then
+      in_dev "$MULTI_WORKER_PHASES verify kill $kill_host"
+      docker rm -f "$target" >/dev/null
+      log "kill 组第 $round 轮通过"
+      return 0
+    fi
+    [ "$rc" -eq 3 ] || die "prepare kill 失败（退出码 ${rc}）"
+    # 作废：杀到的副本没有遗留执行中的尝试，或超出了 timeout 模式的时间预算。这一次不计入通过，等它收敛后重来
+    log "本次实验作废，等这一批工单收敛后重来"
+    in_dev "$MULTI_WORKER_PHASES verify void"
+    docker rm -f "$target" >/dev/null
+  done
+  die "kill 组第 $round 轮连续 3 次实验都作废"
+}
+
+multi_worker_test() {
+  local rounds="${1:-3}" round
+  app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
+  # reset：只做收尾（恢复单副本与重启策略，复位模拟云与队列），供本脚本被强杀之后手动调用
+  if [ "$rounds" = reset ]; then multi_worker_cleanup; fi
+  case "$rounds" in
+    '' | *[!0-9]*) die "用法：scripts/devenv.sh multi-worker-test [kill 组轮数|reset]" ;;
+  esac
+  log "若本脚本被强杀（kill -9），请运行 scripts/devenv.sh multi-worker-test reset 收尾"
+  "${COMPOSE[@]}" up -d api >/dev/null
+  trap multi_worker_cleanup EXIT
+  trap 'exit 130' INT TERM
+  MULTI_WORKER_PREP_OUT="$(mktemp "${TMPDIR:-/tmp}/qiyegd-multi-worker.XXXXXX")"
+  scale_workers 2
+  in_dev "$MULTI_WORKER_PHASES assert-worker-count 2"
+  multi_worker_control
+  for round in $(seq 1 "$rounds"); do multi_worker_kill_round "$round"; done
+  log "multi-worker-test 全部通过：对照组 1 轮，kill 组 $rounds 轮"
+}
+
 usage() {
   cat <<'EOF'
 用法：scripts/devenv.sh <子命令>
@@ -401,6 +537,10 @@ usage() {
                 worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排；--with-browser 同时运行浏览器观察用例
   redis-fault-test [stop|pause|acl|all|reset]
                 Redis 停机 / 挂起 / 撤销脚本权限的故障注入（默认 all，退出前自动复位）；reset 用于脚本被强杀后的手动复位
+  multi-worker-test [轮数|reset]
+                两个 worker 副本并存时的验证：对照组（任务丢失、租约竞争、并发审批），kill 组（默认 3 轮，依次落在三批任务上）
+                kill -9 持有执行中尝试的副本；没杀到执行中的尝试或超出时间上限时该次作废重来；退出前恢复为单副本；
+                reset 用于脚本被强杀后的手动收尾
   e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）；不带 --project 时只跑 chromium
   e2e:cross [参数]
                 依次在 chromium、firefox、webkit 上串行运行同一组 E2E；非 chromium 的截图写到 e2e/test-results/evidence-<引擎>
@@ -464,6 +604,7 @@ case "$cmd" in
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
   crash-test) crash_test "$@" ;;
   redis-fault-test) redis_fault_test "$@" ;;
+  multi-worker-test) multi_worker_test "$@" ;;
   e2e) e2e_run "$@" ;;
   e2e:cross) e2e_cross "$@" ;;
   demo) in_dev "cd /workspace/backend && NODE_ENV=development pnpm demo:flow $*" ;;
