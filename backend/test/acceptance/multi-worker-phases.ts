@@ -242,8 +242,11 @@ async function waitJobsCompleted(queue: ProvisionQueue, jobIds: string[], timeou
   while (Date.now() - startedAt < timeoutMs) {
     const jobs = await Promise.all(jobIds.map(jobId => queue.getJob(jobId)))
     states = await Promise.all(jobs.map(job => job ? job.getState() : 'missing'))
-    if (states.every(state => state === 'completed'))
-      return jobs.map(job => job?.returnvalue)
+    if (states.every(state => state === 'completed')) {
+      // 处理结果要在任务结束之后重新读取：上面的任务对象可能是它还在执行时取到的快照，里面还没有结果
+      const finished = await Promise.all(jobIds.map(jobId => queue.getJob(jobId)))
+      return finished.map(job => job?.returnvalue)
+    }
     await sleep(100)
   }
   throw new Error(`断言失败：${timeoutMs}ms 内 ${jobIds.length} 个重复任务应全部处理完，实际状态 ${states.join(',')}`)
