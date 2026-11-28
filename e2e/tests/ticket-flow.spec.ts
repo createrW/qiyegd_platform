@@ -58,9 +58,18 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  await resumeProvisionQueue()
-  await setMockMode(admin, 'success')
-  closeRedis()
+  // 三步互不依赖：前一步失败（比如 Redis 一时不可达）也要把后面的做完
+  try {
+    await resumeProvisionQueue()
+  }
+  finally {
+    try {
+      await setMockMode(admin, 'success')
+    }
+    finally {
+      closeRedis()
+    }
+  }
 })
 
 test('AE13：员工表单提交 → 主管在审批队列同意 → 详情页自动推进到“已开通”并显示实例信息', async ({ browser }) => {
@@ -127,8 +136,12 @@ test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和�
     await screenshot(page, 'ae8-02-refresh-after-provisioned')
   }
   finally {
-    await resumeProvisionQueue()
-    await setMockMode(admin, 'success')
+    try {
+      await resumeProvisionQueue()
+    }
+    finally {
+      await setMockMode(admin, 'success')
+    }
   }
 })
 

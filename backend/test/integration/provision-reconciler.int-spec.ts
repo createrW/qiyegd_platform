@@ -258,6 +258,7 @@ describe('对账器（U10）', () => {
       progress.settled = true
     })
     let waiting = 0
+    let scanError: unknown
     try {
       const startedAt = Date.now()
       while (waiting < 2 && !progress.settled && Date.now() - startedAt < 10_000) {
@@ -276,8 +277,13 @@ describe('对账器（U10）', () => {
     finally {
       await conn.rollback()
       // 无论前面是否出错，都等两次扫描结束再离开用例，避免它们在数据被清理之后继续写库
-      await scans.catch(() => undefined)
+      await scans.catch((error) => {
+        scanError = error
+      })
     }
+    // 扫描自己报错时先把它抛出来，免得被下面“等锁的事务不足 2 个”的断言盖住真正的原因
+    if (scanError)
+      throw scanError
     // 两次扫描都卡在被锁住的第一条候选上；对账器若不在行锁内复核，这里就不成立
     expect(waiting).toBe(2)
     const reports = await scans

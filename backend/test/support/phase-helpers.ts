@@ -38,16 +38,43 @@ export async function waitForWorker(client: ApiClient, done: (worker: any) => bo
   return worker
 }
 
-/** 复位实验留下的全局状态：模拟云模式改回 success，恢复可能被暂停的开通队列（两步都幂等） */
-export async function resetStack(): Promise<void> {
-  await setMockMode(await ApiClient.login('admin', 'a123456'), 'success')
+/** 恢复开通队列最多等这么久：Redis 不可达时 bull 的命令会一直排队等连接，不会自己失败 */
+const QUEUE_RESUME_TIMEOUT_MS = 10_000
+
+async function resumeProvisionQueue(): Promise<void> {
   const queue = openProvisionQueue()
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    await queue.resume()
+    await Promise.race([
+      queue.resume(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`恢复开通队列超过 ${QUEUE_RESUME_TIMEOUT_MS}ms 没有完成（Redis 不可达？）`)), QUEUE_RESUME_TIMEOUT_MS)
+      }),
+    ])
+  }
+  catch (error) {
+    // 连不上 Redis 时 close 同样会一直等，这里不等它；进程随后由 runPhases 结束
+    void queue.close().catch(() => undefined)
+    throw error
   }
   finally {
-    await queue.close()
+    clearTimeout(timer)
   }
+  await queue.close()
+}
+
+/**
+ * 复位实验留下的全局状态：模拟云模式改回 success，恢复可能被暂停的开通队列（两步都幂等）。
+ * 两步互不依赖，一步失败不妨碍另一步执行（比如 api 不可用时队列照样恢复），失败的原因最后一并抛出
+ */
+export async function resetStack(): Promise<void> {
+  const results = await Promise.allSettled([
+    ApiClient.login('admin', 'a123456').then(admin => setMockMode(admin, 'success')),
+    resumeProvisionQueue(),
+  ])
+  const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+  if (failures.length > 0)
+    throw new Error(failures.map(failure => (failure.reason as Error)?.message ?? String(failure.reason)).join('；'))
 }
 
 /** 脚本入口：正常结束以 0 退出；抛错时打印带前缀的错误并以 1 退出。两种情况都先关闭接口客户端 */

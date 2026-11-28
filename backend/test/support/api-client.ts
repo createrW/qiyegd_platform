@@ -67,6 +67,8 @@ export class ApiClient {
 
   static async login(username: string, password: string = DEMO_PASSWORD): Promise<ApiClient> {
     const captcha = await call<{ id: string }>('GET', '/auth/captcha/img')
+    if (!captcha.data?.id)
+      throw new Error(`获取验证码失败 ${username}：${captcha.code} ${captcha.message}`)
     const verifyCode = await redisForCaptcha().get(`captcha:img:${captcha.data.id}`)
     const result = await call<{ token: string }>('POST', '/auth/login', { username, password, captchaId: captcha.data.id, verifyCode })
     if (result.code !== 200)
