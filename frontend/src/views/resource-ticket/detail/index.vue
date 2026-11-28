@@ -143,6 +143,7 @@
   import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
   import {
     ACTION_LABELS,
+    ACTION_PERMS,
     failureDescriptionOf,
     formatTimeOrDash,
     osImageLabel,
@@ -152,7 +153,7 @@
     specLabel,
     visibleActions,
   } from '../components/constants';
-  import { ACTION_PERMS, useTicketActions } from '../components/useTicketActions';
+  import { useTicketActions } from '../components/useTicketActions';
   import { ticketDetail, type TicketDetail } from '@/api/resource-ticket';
   import { Icon } from '@/components/basic/icon';
   import { hasPermission } from '@/permission';

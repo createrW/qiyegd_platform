@@ -72,8 +72,45 @@ describe('允许操作', () => {
     expect(listAllowedActions(managerA, failed, MAX_ROUNDS)).toEqual([TicketAction.RETRY])
 
     const exhausted = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3 })
-    expect(listAllowedActions(employeeA, exhausted, MAX_ROUNDS)).toEqual([])
+    // 计划 003 KTD5：重试消失后，申请人还剩"复制再申请"这个出口；本部门主管没有可用操作
+    expect(listAllowedActions(employeeA, exhausted, MAX_ROUNDS)).toEqual([TicketAction.COPY])
+    expect(listAllowedActions(managerA, exhausted, MAX_ROUNDS)).toEqual([])
     expect(evaluateAction(employeeA, exhausted, TicketAction.RETRY, MAX_ROUNDS)).toEqual({ ok: false, reason: 'TICKET_RETRY_LIMIT_REACHED' })
+  })
+
+  it('计划 003 KTD5（covers AE3）：复制再申请对驳回、撤回与轮次用尽的开通失败可用，对未用尽的开通失败、已开通、待审批不可用', () => {
+    const copy = (target: ReturnType<typeof ticket>) => evaluateAction(employeeA, target, TicketAction.COPY, MAX_ROUNDS)
+    const conflict = { ok: false, reason: 'TICKET_STATE_CONFLICT' }
+    expect(copy(ticket(TicketStatus.REJECTED))).toEqual({ ok: true })
+    expect(copy(ticket(TicketStatus.WITHDRAWN))).toEqual({ ok: true })
+    expect(copy(ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3 }))).toEqual({ ok: true })
+    expect(copy(ticket(TicketStatus.PROVISION_FAILED, { currentRound: 2 }))).toEqual(conflict)
+    // 返还了额度的失败单仍可重试，不算用尽
+    expect(copy(ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3, roundCredit: 1 }))).toEqual(conflict)
+    expect(copy(ticket(TicketStatus.PROVISIONED, { currentRound: 1 }))).toEqual(conflict)
+    expect(copy(ticket(TicketStatus.PENDING_APPROVAL))).toEqual(conflict)
+    // 只有申请人能复制
+    expect(evaluateAction(managerA, ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3 }), TicketAction.COPY, MAX_ROUNDS))
+      .toEqual({ ok: false, reason: 'TICKET_ACTION_FORBIDDEN' })
+  })
+
+  it('计划 003 KTD5（covers AE3）：重置轮次只对管理员、开通失败且轮次用尽时可用；主管与申请人为 2004，未用尽或状态不符为 2002', () => {
+    const exhausted = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3 })
+    const conflict = { ok: false, reason: 'TICKET_STATE_CONFLICT' }
+    expect(evaluateAction(admin, exhausted, TicketAction.RESET_ROUNDS, MAX_ROUNDS)).toEqual({ ok: true })
+    expect(listAllowedActions(admin, exhausted, MAX_ROUNDS)).toEqual([TicketAction.RESET_ROUNDS])
+    for (const actor of [managerA, employeeA, auditor])
+      expect(evaluateAction(actor, exhausted, TicketAction.RESET_ROUNDS, MAX_ROUNDS)).toEqual({ ok: false, reason: 'TICKET_ACTION_FORBIDDEN' })
+
+    expect(evaluateAction(admin, ticket(TicketStatus.PROVISION_FAILED, { currentRound: 2 }), TicketAction.RESET_ROUNDS, MAX_ROUNDS)).toEqual(conflict)
+    expect(evaluateAction(admin, ticket(TicketStatus.PROVISIONED, { currentRound: 3 }), TicketAction.RESET_ROUNDS, MAX_ROUNDS)).toEqual(conflict)
+    expect(evaluateAction(admin, ticket(TicketStatus.PROVISIONING, { currentRound: 3 }), TicketAction.RESET_ROUNDS, MAX_ROUNDS)).toEqual(conflict)
+
+    // 重置后额度等于当前轮次：重新获得 3 轮，重置消失、重试出现
+    const reset = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3, roundCredit: 3 })
+    expect(evaluateAction(admin, reset, TicketAction.RESET_ROUNDS, MAX_ROUNDS)).toEqual(conflict)
+    expect(listAllowedActions(admin, reset, MAX_ROUNDS)).toEqual([TicketAction.RETRY])
+    expect(listAllowedActions(employeeA, reset, MAX_ROUNDS)).toEqual([TicketAction.RETRY])
   })
 
   it('计划 003 KTD3：重试资格按有效上限判断——第 3 轮失败后有 1 轮额度仍可重试，额度用完再拒绝（原因 2006）', () => {

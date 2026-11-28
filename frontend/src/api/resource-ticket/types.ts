@@ -15,7 +15,7 @@ export type ExecutionStatus = 'QUEUED' | 'RUNNING' | 'RETRY_WAIT' | 'SUCCEEDED' 
 
 export type AttemptStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
 
-export type TicketAction = 'EDIT' | 'WITHDRAW' | 'APPROVE' | 'REJECT' | 'RETRY' | 'COPY';
+export type TicketAction = 'EDIT' | 'WITHDRAW' | 'APPROVE' | 'REJECT' | 'RETRY' | 'RESET_ROUNDS' | 'COPY';
 
 export type DataScope = 'SELF' | 'DEPT' | 'ALL';
 

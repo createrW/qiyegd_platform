@@ -3,6 +3,7 @@ import { message, Modal } from 'ant-design-vue';
 import { useRouter } from 'vue-router';
 import {
   ACTION_LABELS,
+  ACTION_PERMS,
   businessReaction,
   contentOf,
   newClientRequestId,
@@ -12,12 +13,12 @@ import {
   type ActionPage,
   type BusinessReaction,
 } from './constants';
-import { approveSchemas, rejectSchemas, ticketContentSchemas } from './ticket-form-schemas';
+import { approveSchemas, rejectSchemas, resetRoundsSchemas, ticketContentSchemas } from './ticket-form-schemas';
 import type { ActionItem } from '@/components/core/dynamic-table';
-import type { PermissionType } from '@/permission/permCode';
 import {
   ticketApprove,
   ticketReject,
+  ticketResetRounds,
   ticketRetry,
   ticketSubmit,
   ticketUpdate,
@@ -30,16 +31,6 @@ import {
 import { useFormModal } from '@/hooks/useModal/';
 
 export const DETAIL_PATH = '/resource-ticket/detail';
-
-/** 每个操作对应的按钮权限（与后端 @Perm 一致） */
-export const ACTION_PERMS: Record<TicketAction, PermissionType> = {
-  EDIT: 'res:ticket:update',
-  WITHDRAW: 'res:ticket:update',
-  APPROVE: 'res:ticket:approve',
-  REJECT: 'res:ticket:approve',
-  RETRY: 'res:ticket:retry',
-  COPY: 'res:ticket:create',
-};
 
 export interface TicketActionHooks {
   /** 数据可能已变化：刷新列表或详情 */
@@ -86,15 +77,22 @@ export function useTicketActions(hooks: TicketActionHooks) {
     }
   }
 
-  async function guarded(id: number, work: () => Promise<void>): Promise<void> {
-    if (isPending(id)) return;
+  /** 请求进行中把工单记为处理中（对应按钮禁用）；错误原样抛出，由调用方决定提示方式与弹窗去留 */
+  async function trackPending(id: number, work: () => Promise<void>): Promise<void> {
     pendingIds.value = [...pendingIds.value, id];
     try {
       await work();
-    } catch (error) {
-      await react(error);
     } finally {
       pendingIds.value = pendingIds.value.filter((pendingId) => pendingId !== id);
+    }
+  }
+
+  async function guarded(id: number, work: () => Promise<void>): Promise<void> {
+    if (isPending(id)) return;
+    try {
+      await trackPending(id, work);
+    } catch (error) {
+      await react(error);
     }
   }
 
@@ -221,6 +219,29 @@ export function useTicketActions(hooks: TicketActionHooks) {
     });
   }
 
+  /**
+   * 重置轮次（计划 003 U7）：原因必填；请求进行中工单的按钮禁用、弹窗确认按钮带加载态；
+   * 版本冲突等业务码沿用 finishModal 的处理（刷新并决定是否关闭弹窗）。重置不自动重试。
+   */
+  async function openResetRounds(ticket: TicketView) {
+    await showModal<{ reason: string }>({
+      modalProps: {
+        title: `重置轮次 ${summaryOf(ticket)}`,
+        width: 600,
+        okText: '确认重置',
+        onFinish: (values) =>
+          finishModal(() =>
+            trackPending(ticket.id, async () => {
+              await ticketResetRounds(ticket.id, { version: ticket.version, reason: values.reason.trim() });
+              message.success(`已重置轮次，可再发起 ${ticket.maxRounds} 轮开通，请点击“重试开通”继续`);
+              await hooks.onChanged();
+            }),
+          ),
+      },
+      formProps: { labelWidth: 90, schemas: resetRoundsSchemas },
+    });
+  }
+
   function copyTicket(ticket: TicketView) {
     return openSubmit(contentOf(ticket), `复制再申请（来自 #${ticket.id}）`);
   }
@@ -237,6 +258,8 @@ export function useTicketActions(hooks: TicketActionHooks) {
         return openReject(ticket);
       case 'RETRY':
         return confirmRetry(ticket);
+      case 'RESET_ROUNDS':
+        return openResetRounds(ticket);
       case 'COPY':
         return copyTicket(ticket);
     }
@@ -270,6 +293,7 @@ export function useTicketActions(hooks: TicketActionHooks) {
     openApprove,
     openReject,
     confirmRetry,
+    openResetRounds,
     copyTicket,
     runAction,
     rowActions,

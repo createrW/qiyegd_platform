@@ -9,6 +9,8 @@ export enum TicketAction {
   APPROVE = 'APPROVE',
   REJECT = 'REJECT',
   RETRY = 'RETRY',
+  /** 管理员重置轮次（计划 003 KTD5） */
+  RESET_ROUNDS = 'RESET_ROUNDS',
   COPY = 'COPY',
 }
 
@@ -18,6 +20,7 @@ const ACTION_ORDER: TicketAction[] = [
   TicketAction.APPROVE,
   TicketAction.REJECT,
   TicketAction.RETRY,
+  TicketAction.RESET_ROUNDS,
   TicketAction.COPY,
 ]
 
@@ -43,6 +46,11 @@ export interface ActionTicket {
 
 const allow: Decision = { ok: true }
 const deny = (reason: DenyReason): Decision => ({ ok: false, reason })
+
+/** 开通失败且有效轮次已用尽（计划 003 KTD3）：不能再重试，只剩复制再申请或管理员重置轮次 */
+function roundsExhausted(ticket: ActionTicket, maxRounds: number): boolean {
+  return ticket.status === TicketStatus.PROVISION_FAILED && !canManualRetry(ticket.currentRound, roundLimitOf(maxRounds, ticket.roundCredit))
+}
 
 /**
  * 判断调用者能否对一张“已可见”的工单执行某个动作。
@@ -75,10 +83,17 @@ export function evaluateAction(actor: TicketActor, ticket: ActionTicket, action:
         return deny('TICKET_STATE_CONFLICT')
       return canManualRetry(ticket.currentRound, roundLimitOf(maxRounds, ticket.roundCredit)) ? allow : deny('TICKET_RETRY_LIMIT_REACHED')
 
+    // 只放行管理员；工单必须开通失败且有效轮次已用尽，否则是状态冲突（2002）而不是上限（2006）
+    case TicketAction.RESET_ROUNDS:
+      if (!hasRole(actor, ROLE_ADMIN))
+        return deny('TICKET_ACTION_FORBIDDEN')
+      return roundsExhausted(ticket, maxRounds) ? allow : deny('TICKET_STATE_CONFLICT')
+
+    // 驳回、撤回之外，轮次用尽的开通失败单也可以复制再申请（计划 003 KTD5）
     case TicketAction.COPY:
       if (!isApplicant)
         return deny('TICKET_ACTION_FORBIDDEN')
-      return ticket.status === TicketStatus.REJECTED || ticket.status === TicketStatus.WITHDRAWN
+      return ticket.status === TicketStatus.REJECTED || ticket.status === TicketStatus.WITHDRAWN || roundsExhausted(ticket, maxRounds)
         ? allow
         : deny('TICKET_STATE_CONFLICT')
 

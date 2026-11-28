@@ -104,6 +104,15 @@ export async function ticketRetry(id: number, body: { expectedRound: number }, o
   return request<TicketView>(`${BASE}/${id}/retry`, { method: 'POST', data: body, ...options });
 }
 
+/** 重置轮次（仅管理员，原因必填） POST /api/res/tickets/{id}/reset-rounds */
+export async function ticketResetRounds(
+  id: number,
+  body: { version: number; reason: string },
+  options?: RequestOptions,
+) {
+  return request<TicketView>(`${BASE}/${id}/reset-rounds`, { method: 'POST', data: body, ...options });
+}
+
 /** 导出日志（仅全部范围） GET /api/res/tickets/export-logs */
 export async function ticketExportLogs(
   params: { page?: number; pageSize?: number },

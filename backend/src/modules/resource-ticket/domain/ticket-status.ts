@@ -74,6 +74,8 @@ export enum TicketEventType {
   ATTEMPT_SUCCEEDED = 'ATTEMPT_SUCCEEDED',
   EXECUTION_FAILED = 'EXECUTION_FAILED',
   PROVISIONED = 'PROVISIONED',
+  /** 管理员重置轮次（计划 003 KTD5）：详情含原因与重置前后的 currentRound、roundCredit */
+  ROUNDS_RESET = 'ROUNDS_RESET',
 }
 
 /** 唯一支持的资源类型：开发测试云主机 */
@@ -134,6 +136,7 @@ export const EVENT_TYPE_LABELS: Record<TicketEventType, string> = {
   [TicketEventType.ATTEMPT_SUCCEEDED]: '尝试成功',
   [TicketEventType.EXECUTION_FAILED]: '本轮开通失败',
   [TicketEventType.PROVISIONED]: '开通完成',
+  [TicketEventType.ROUNDS_RESET]: '重置轮次',
 }
 
 export const SPEC_LABELS: Record<InstanceSpec, string> = {

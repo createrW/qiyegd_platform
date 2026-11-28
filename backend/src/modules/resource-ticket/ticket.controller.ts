@@ -26,6 +26,7 @@ import {
 } from './domain/ticket-status'
 import { CreateTicketDto } from './dto/create-ticket.dto'
 import { ApproveTicketDto, RejectTicketDto } from './dto/decision.dto'
+import { ResetRoundsDto } from './dto/reset-rounds.dto'
 import { RetryTicketDto } from './dto/retry.dto'
 import { TicketFilterDto, TicketQueryDto } from './dto/ticket-query.dto'
 import { UpdateTicketDto } from './dto/update-ticket.dto'
@@ -195,5 +196,13 @@ export class TicketController {
   @Perm(permissions.RETRY)
   async retry(@AuthUser() user: IAuthUser, @IdParam() id: number, @Body() dto: RetryTicketDto): Promise<TicketView> {
     return this.commands.retry(await this.actors.resolve(user), id, dto)
+  }
+
+  /** 复用重试的权限码（计划 003 KTD5）：管理员本就绕过权限码，真正只放行管理员的限定在领域层 */
+  @Post(':id/reset-rounds')
+  @ApiOperation({ summary: '重置轮次（仅管理员；开通失败且轮次已用尽，原因必填，需携带版本；不自动重试）' })
+  @Perm(permissions.RETRY)
+  async resetRounds(@AuthUser() user: IAuthUser, @IdParam() id: number, @Body() dto: ResetRoundsDto): Promise<TicketView> {
+    return this.commands.resetRounds(await this.actors.resolve(user), id, dto)
   }
 }

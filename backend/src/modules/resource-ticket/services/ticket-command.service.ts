@@ -22,6 +22,7 @@ import {
 } from '../domain/ticket-status'
 import { CreateTicketDto, TicketContentDto } from '../dto/create-ticket.dto'
 import { ApproveTicketDto, RejectTicketDto } from '../dto/decision.dto'
+import { ResetRoundsDto } from '../dto/reset-rounds.dto'
 import { RetryTicketDto } from '../dto/retry.dto'
 import { UpdateTicketDto } from '../dto/update-ticket.dto'
 import { VersionDto } from '../dto/version.dto'
@@ -240,6 +241,50 @@ export class TicketCommandService {
       return this.createExecution(manager, id, newRound, ExecutionTrigger.MANUAL_RETRY, actor, now)
     }), { op: 'retry' })
     await this.enqueueAfterCommit(id, executionId)
+    return this.viewOf(actor, id)
+  }
+
+  /**
+   * 管理员重置轮次（计划 003 KTD3/KTD5）：把轮次额度设为当前轮次，有效上限变为 current_round + maxRounds，
+   * 即重新获得 maxRounds 轮；current_round 与轮次编号不变，下一轮仍是 current_round + 1，不会撞上已有轮次的唯一键。
+   * 先以行锁读出重置前的值供事件使用，再做带状态、版本与"已用尽"条件的更新；影响 0 行时按冲突解释返回 2001/2002/2003。
+   * 不入队：重置后由申请人、本部门主管或管理员发起重试。
+   */
+  async resetRounds(actor: TicketActor, id: number, dto: ResetRoundsDto): Promise<TicketView> {
+    const ticket = await this.queries.findVisible(actor, id)
+    assertAllowed(evaluateAction(actor, ticket, TicketAction.RESET_ROUNDS, this.config.maxRounds))
+    await withDeadlockRetry(() => this.em.transaction(async (manager) => {
+      const before = await manager
+        .createQueryBuilder(TicketEntity, 't')
+        .select(['t.id', 't.currentRound', 't.roundCredit'])
+        .setLock('pessimistic_write')
+        .where('t.id = :id', { id })
+        .getOne()
+      const result = await manager
+        .createQueryBuilder()
+        .update(TicketEntity)
+        .set({ roundCredit: () => 'current_round', version: () => 'version + 1' })
+        .where('id = :id', { id })
+        .andWhere('status IN (:...fromStatuses)', { fromStatuses: transitionSource(TicketTransition.RESET_ROUNDS) })
+        .andWhere('version = :version', { version: dto.version })
+        .andWhere('current_round >= :maxRounds + round_credit', { maxRounds: this.config.maxRounds })
+        .execute()
+      if (!before || result.affected !== 1)
+        throw await this.explainConflict(manager, id, TicketTransition.RESET_ROUNDS, dto.version)
+      await this.events.append(manager, {
+        ticketId: id,
+        eventType: TicketEventType.ROUNDS_RESET,
+        actor: userActor(actor),
+        fromStatus: TicketStatus.PROVISION_FAILED,
+        toStatus: TicketStatus.PROVISION_FAILED,
+        detail: {
+          reason: dto.reason,
+          version: dto.version,
+          before: { currentRound: before.currentRound, roundCredit: before.roundCredit },
+          after: { currentRound: before.currentRound, roundCredit: before.currentRound },
+        },
+      })
+    }), { op: 'reset_rounds' })
     return this.viewOf(actor, id)
   }
 

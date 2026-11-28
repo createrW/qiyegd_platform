@@ -1,0 +1,20 @@
+# U7 验证：E2E（chromium，tests/ticket-flow.spec.ts 全量）逐条结果
+✓   1 [chromium] › tests/ticket-flow.spec.ts:85:1 › AE13：员工表单提交 → 主管在审批队列同意 → 详情页自动推进到“已开通”并显示实例信息 (18.5s)
+✓   2 [chromium] › tests/ticket-flow.spec.ts:120:1 › AE8（刷新）：开通进行中刷新详情页，状态与时间线和接口一致；终态后刷新仍一致 (14.9s)
+✓   3 [chromium] › tests/ticket-flow.spec.ts:158:1 › 主管在追踪页导出 CSV 成功下载，文件内容只含本部门工单 (8.1s)
+✓   4 [chromium] › tests/ticket-flow.spec.ts:175:1 › AE1：A 主管的审批队列与追踪页看不到 B 部门工单，直接访问 B 工单详情显示“工单不存在或无权访问” (9.2s)
+✓   5 [chromium] › tests/ticket-flow.spec.ts:191:1 › AE6：模拟云失败后详情页显示失败原因与重试按钮；切回 success 点击重试，最终“已开通” (27.5s)
+✓   6 [chromium] › tests/ticket-flow.spec.ts:216:1 › 计划 003 U7（AE3 / AE4）：轮次用尽后申请人“复制再申请”并提交成功；管理员在详情页填写原因重置轮次后出现“重试开通” (1.0m)
+✓   7 [chromium] › tests/ticket-flow.spec.ts:269:1 › 表单重复快速点击“提交”只生成 1 张工单 (10.1s)
+✓   8 [chromium] › tests/ticket-flow.spec.ts:285:1 › 页面元数据加载失败：追踪页显示错误态与“重试”，我的申请页显示“重新加载”；接口恢复后点击即恢复 (13.0s)
+✓   9 [chromium] › tests/ticket-flow.spec.ts:332:1 › 页面元数据加载失败（计划 002 AE6）：追踪页重试期间保留入口，仍失败时焦点回到“重试”，恢复后焦点落到当前页签，播报区始终存在 (8.3s)
+✓  10 [chromium] › tests/ticket-flow.spec.ts:376:1 › 页面元数据加载失败（计划 002 AE6）：我的申请页仍失败时焦点回到“重新加载”，恢复后焦点落到“新建申请” (7.0s)
+✓  11 [chromium] › tests/ticket-flow.spec.ts:399:1 › 页面元数据加载失败（计划 002 AE5）：审批页仍可审批，空态不误报“暂无待审批的申请”，恢复后焦点落到审批队列区域 (9.9s)
+✓  12 [chromium] › tests/ticket-flow.spec.ts:440:1 › 详情页并发刷新：先发后到的旧响应不会覆盖操作后的新状态 (7.8s)
+12 passed (3.3m)
+
+# U7 验证：验收（API）中与 U6、U7 相关的两条
+验收：失败定位、重试与上限（AE6 / AE7）
+✓ covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006；计划 003 AE4：管理员重置轮次后申请人重试，第 4 轮开通成功 (38096 ms)
+✓ 计划 003 covers AE1：云平台凭据失效（401）时本轮 1 次尝试即失败、job 被丢弃且不计入轮次上限；切回 success 后重试，第 2 轮成功 (6226 ms)
+Tests:       11 passed, 11 total

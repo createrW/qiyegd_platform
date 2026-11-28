@@ -9,6 +9,8 @@ export enum TicketTransition {
   PROVISION_SUCCEED = 'PROVISION_SUCCEED',
   PROVISION_FAIL = 'PROVISION_FAIL',
   RETRY = 'RETRY',
+  /** 管理员重置轮次（计划 003 KTD5）：状态不变，只调整轮次额度 */
+  RESET_ROUNDS = 'RESET_ROUNDS',
 }
 
 const TICKET_TRANSITIONS: Record<TicketTransition, { from: TicketStatus[], to: TicketStatus }> = {
@@ -19,6 +21,7 @@ const TICKET_TRANSITIONS: Record<TicketTransition, { from: TicketStatus[], to: T
   [TicketTransition.PROVISION_SUCCEED]: { from: [TicketStatus.PROVISIONING], to: TicketStatus.PROVISIONED },
   [TicketTransition.PROVISION_FAIL]: { from: [TicketStatus.PROVISIONING], to: TicketStatus.PROVISION_FAILED },
   [TicketTransition.RETRY]: { from: [TicketStatus.PROVISION_FAILED], to: TicketStatus.PROVISIONING },
+  [TicketTransition.RESET_ROUNDS]: { from: [TicketStatus.PROVISION_FAILED], to: TicketStatus.PROVISION_FAILED },
 }
 
 /** 返回迁移后的状态；非法迁移返回 null */

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseExportResponse } from '@/api/resource-ticket/export-response';
 import type { EventView, TicketAction, TicketStatus, TicketView } from '@/api/resource-ticket/types';
 import {
+  ACTION_LABELS,
+  ACTION_PERMS,
   businessReaction,
   describeEvent,
   exportFailureMessage,
@@ -28,8 +30,17 @@ function ticket(partial: Partial<TicketView>): Pick<TicketView, 'status' | 'curr
   return { status: 'PENDING_APPROVAL', currentRound: 0, roundLimit: 3, terminal: false, ...partial };
 }
 
-function failed(partial: Partial<TicketView>): Pick<TicketView, 'lastErrorCode' | 'lastErrorMessage' | 'currentRound' | 'roundLimit'> {
-  return { lastErrorCode: 'PROVIDER_UNAVAILABLE', lastErrorMessage: '开通接口暂不可用（HTTP 503）', currentRound: 1, roundLimit: 3, ...partial };
+function failed(
+  partial: Partial<TicketView>,
+): Pick<TicketView, 'lastErrorCode' | 'lastErrorMessage' | 'currentRound' | 'roundLimit' | 'allowedActions'> {
+  return {
+    lastErrorCode: 'PROVIDER_UNAVAILABLE',
+    lastErrorMessage: '开通接口暂不可用（HTTP 503）',
+    currentRound: 1,
+    roundLimit: 3,
+    allowedActions: ['RETRY'],
+    ...partial,
+  };
 }
 
 function event(id: number, eventType: string, createdAt = '2026-11-27T10:00:00.000Z'): EventView {
@@ -79,7 +90,7 @@ describe('资源工单前端逻辑（U11）', () => {
     expect(failureDescriptionOf(failed({ currentRound: 1, roundLimit: 3 }))).toBe(
       '开通接口暂不可用（HTTP 503） 可点击“重试开通”发起第 2 轮（最多 3 轮）。',
     );
-    expect(failureDescriptionOf(failed({ currentRound: 3, roundLimit: 3 }))).toBe(
+    expect(failureDescriptionOf(failed({ currentRound: 3, roundLimit: 3, allowedActions: ['COPY'] }))).toBe(
       '开通接口暂不可用（HTTP 503） 已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。',
     );
     // 额度为 1：第 3 轮之后仍可重试，上限显示为 4
@@ -88,6 +99,42 @@ describe('资源工单前端逻辑（U11）', () => {
       failureDescriptionOf(failed({ lastErrorCode: 'PROVIDER_CONFIG', lastErrorMessage: '开通接口返回配置类错误（HTTP 401）', currentRound: 1, roundLimit: 4 })),
     ).toBe('开通接口返回配置类错误（HTTP 401） 云平台配置有误，请联系管理员；本轮不计入重试次数。 可点击“重试开通”发起第 2 轮（最多 4 轮）。');
     expect(failureDescriptionOf(failed({ lastErrorMessage: null, currentRound: 2, roundLimit: 3 }))).toBe('可点击“重试开通”发起第 3 轮（最多 3 轮）。');
+  });
+
+  it('计划 003 U7：轮次用尽时失败说明按当前用户可用的操作区分——管理员提示重置轮次，申请人提示复制再申请，其他人只说明已用尽', () => {
+    const exhausted = { currentRound: 3, roundLimit: 3 };
+    expect(failureDescriptionOf(failed({ ...exhausted, allowedActions: ['RESET_ROUNDS'] }))).toBe(
+      '开通接口暂不可用（HTTP 503） 已达到最大轮次，不能再重试；确认问题已解决后可点击“重置轮次”并填写原因，恢复重试。',
+    );
+    expect(failureDescriptionOf(failed({ ...exhausted, allowedActions: ['COPY'] }))).toBe(
+      '开通接口暂不可用（HTTP 503） 已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。',
+    );
+    expect(failureDescriptionOf(failed({ ...exhausted, allowedActions: [] }))).toBe('开通接口暂不可用（HTTP 503） 已达到最大轮次，不能再重试。');
+    // 还能重试、但当前用户没有重试入口（如审计员）：不提示点击按钮
+    expect(failureDescriptionOf(failed({ currentRound: 1, roundLimit: 3, allowedActions: [] }))).toBe(
+      '开通接口暂不可用（HTTP 503） 申请人、本部门主管或管理员可发起第 2 轮（最多 3 轮）。',
+    );
+  });
+
+  it('计划 003 U7：重置轮次的标签、页面范围与时间线说明', () => {
+    expect(ACTION_LABELS.RESET_ROUNDS).toBe('重置轮次');
+    // 管理员在追踪页与详情页操作；我的申请与审批队列不出现
+    expect(visibleActions(['RESET_ROUNDS'], 'track')).toEqual(['RESET_ROUNDS']);
+    expect(visibleActions(['RETRY', 'RESET_ROUNDS', 'COPY'], 'detail')).toEqual(['RETRY', 'RESET_ROUNDS', 'COPY']);
+    expect(visibleActions(['RESET_ROUNDS'], 'mine')).toEqual([]);
+    expect(visibleActions(['RESET_ROUNDS'], 'approval')).toEqual([]);
+
+    const reset = {
+      ...event(5, 'ROUNDS_RESET'),
+      actorType: 'USER' as const,
+      detail: { reason: '云平台配置已修复', version: 6, before: { currentRound: 3, roundCredit: 0 }, after: { currentRound: 3, roundCredit: 3 } },
+    };
+    expect(describeEvent(reset)).toBe('原因：云平台配置已修复（轮次额度 0 → 3）');
+  });
+
+  it('计划 003 KTD5：重置轮次复用重试的按钮权限码，与后端 @Perm 一致', () => {
+    expect(ACTION_PERMS.RESET_ROUNDS).toBe('res:ticket:retry');
+    expect(ACTION_PERMS.RESET_ROUNDS).toBe(ACTION_PERMS.RETRY);
   });
 
   it('allowedActions 到按钮：无 RETRY 时不显示重试；有 COPY 时显示复制再申请；顺序按页面定义', () => {

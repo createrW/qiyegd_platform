@@ -89,7 +89,7 @@ stateDiagram-v2
 - 执行轮次：`QUEUED → RUNNING → (RETRY_WAIT → RUNNING)* → SUCCEEDED | FAILED`。
 - 执行尝试：`RUNNING → SUCCEEDED | FAILED | INTERRUPTED`（执行者崩溃或被接管时，由下一次抢占或对账器标记为中断，不计入自动尝试次数）。
 - 每轮自动尝试的计数口径：每轮最多 3 次**失败**尝试（FAILED）。中断（INTERRUPTED，含租约已过期仍为 RUNNING 的尝试）不计入失败次数，但累计 3 次即停止自动补投，轮次与工单置失败，原因是 `WORKER_INTERRUPTED_REPEATEDLY`。对账补投时 bull job 的 attempts 取剩余次数，`attemptsMade` 从 0 重新计，权威是数据库里的 `failed_attempts`，所以一轮的尝试记录行数可能超过 3。
-- 终态判定：驳回、撤回、已开通；开通失败且轮次已达上限（3）时也视为终态。
+- 终态判定：驳回、撤回、已开通；开通失败且轮次已达有效上限（`maxRounds + round_credit`，默认 3）时也视为终态。管理员重置轮次后有效上限增加，这样的工单会重新变为可重试（计划 003 KTD3 / KTD5）。
 
 ## 6. 数据范围与权限
 
@@ -100,7 +100,7 @@ stateDiagram-v2
 | ALL | 审计员、管理员 | 全部工单 | 全部工单（审计员只读） |
 
 - 范围由 `TicketActorService` 从数据库解析调用者的部门与角色（RbacGuard 已用数据库角色覆盖 JWT 中的角色），列表在 SQL 层过滤，详情先取工单再按同一规则判定；范围外与不存在统一返回 **2001**，不泄露存在性（KTD2）。
-- 动作资格（`allowed-actions.ts`）：编辑/撤回限申请人；同意/驳回限同部门主管且非本人（本人返回 **2005**）；重试限申请人、同部门主管或管理员；提交限员工或主管且必须有部门（**2004** / **2008**）。
+- 动作资格（`allowed-actions.ts`）：编辑/撤回限申请人；同意/驳回限同部门主管且非本人（本人返回 **2005**）；重试限申请人、同部门主管或管理员；复制再申请限申请人，适用于驳回、撤回，以及开通失败且有效轮次已用尽；重置轮次只放行管理员，且要求开通失败、有效轮次已用尽（否则 **2002**）；提交限员工或主管且必须有部门（**2004** / **2008**）。
 - 判定顺序：先由带范围读取判定可见性（范围外 **2001**，与携带的版本号无关），再依次判定身份资格（**2004** / **2005**）、状态（**2002**）、重试轮次上限（**2006**），最后才做带版本的条件更新；因此范围外的调用者拿不到任何状态或版本信息。
 - 接口层仍由上游 RbacGuard 按 `res:ticket:*` 权限字符串校验（每个接口单一权限，上游数组语义为“全部满足”）；前端只按服务端返回的 `allowedActions` 与 `/meta` 的 `canSubmit` 显示按钮。
 - 导出与列表使用同一范围与筛选；员工（SELF）调用导出在接口层与服务层都被拒绝。
@@ -195,6 +195,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | `POST /:id/approve` | `res:ticket:approve` | 同意（携带 `version`，意见可选） |
 | `POST /:id/reject` | `res:ticket:approve` | 驳回（携带 `version`，意见 2–500 字必填） |
 | `POST /:id/retry` | `res:ticket:retry` | 手动重试（携带 `expectedRound`） |
+| `POST /:id/reset-rounds` | `res:ticket:retry` | 重置轮次（计划 003 KTD5）：复用重试的权限码，领域层只放行管理员，且要求开通失败、有效轮次已用尽；携带 `version` 与原因（2–500 字）；`round_credit` 设为 `current_round`，写 `ROUNDS_RESET` 事件，不自动入队 |
 
 模拟云接口（仅 `MOCK_CLOUD_ENABLED=true` 时注册；`NODE_ENV=production` 时开启会使 api 与 worker 拒绝启动，内部令牌头 `x-mock-cloud-token`，跳过 JWT 与限流，返回厂商风格原始 JSON 与真实 HTTP 状态）：`POST /api/mock-cloud/v1/instances`。
 

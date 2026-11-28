@@ -76,3 +76,22 @@ export const rejectSchemas: FormSchema<{ comment: string }>[] = [
     componentProps: { rows: 3, showCount: true, maxlength: 500, placeholder: '请说明驳回原因（必填）' },
   },
 ];
+
+/** 重置轮次（计划 003 U7）：原因必填，写入审计事件，校验与后端一致（去除首尾空白后 2～500 个字符） */
+export const resetRoundsSchemas: FormSchema<{ reason: string }>[] = [
+  {
+    field: 'reason',
+    component: 'InputTextArea',
+    label: '重置原因',
+    rules: [
+      { required: true, whitespace: true, message: '请填写重置原因' },
+      { min: 2, max: 500, message: '重置原因需为 2～500 个字符' },
+    ],
+    componentProps: {
+      rows: 3,
+      showCount: true,
+      maxlength: 500,
+      placeholder: '例如：云平台配置已修复，确认可以重新开通（必填）',
+    },
+  },
+];

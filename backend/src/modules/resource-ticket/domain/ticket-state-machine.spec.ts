@@ -32,6 +32,12 @@ describe('工单状态机', () => {
     expect(nextTicketStatus(TicketStatus.PROVISIONING, TicketTransition.RETRY)).toBeNull()
   })
 
+  it('计划 003 KTD5：重置轮次只允许从开通失败出发，且状态保持开通失败', () => {
+    expect(nextTicketStatus(TicketStatus.PROVISION_FAILED, TicketTransition.RESET_ROUNDS)).toBe(TicketStatus.PROVISION_FAILED)
+    for (const status of [TicketStatus.PENDING_APPROVAL, TicketStatus.PROVISIONING, TicketStatus.PROVISIONED])
+      expect(nextTicketStatus(status, TicketTransition.RESET_ROUNDS)).toBeNull()
+  })
+
   it('开通失败 → 重试 得到 开通中；已驳回 → 同意 为非法', () => {
     expect(nextTicketStatus(TicketStatus.PROVISION_FAILED, TicketTransition.RETRY)).toBe(TicketStatus.PROVISIONING)
     expect(nextTicketStatus(TicketStatus.REJECTED, TicketTransition.APPROVE)).toBeNull()

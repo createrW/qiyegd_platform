@@ -71,7 +71,7 @@ describe('验收：失败定位、重试与上限（AE6 / AE7）', () => {
     expect((await mockCounts(db, ticket.id)).instances).toBe(1)
   }, 120_000)
 
-  it('covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006', async () => {
+  it('covers AE7：并发 5 次重试只产生 1 个新轮次；第 3 轮失败后重试入口消失且接口返回 2006；计划 003 AE4：管理员重置轮次后申请人重试，第 4 轮开通成功', async () => {
     const ticket = await approvedUnderFailMode('验收失败重试：AE7')
     await waitForTicket(employee, ticket.id, roundFailed(1), ROUND_TIMEOUT_MS)
 
@@ -91,7 +91,28 @@ describe('验收：失败定位、重试与上限（AE6 / AE7）', () => {
     expect(last.ticket.allowedActions).not.toContain('RETRY')
     expect((await employee.post(`/res/tickets/${ticket.id}/retry`, { expectedRound: 3 })).code).toBe(2006)
     expect(last.executions.map((round: any) => round.status)).toEqual(['FAILED', 'FAILED', 'FAILED'])
-  }, 180_000)
+
+    // 计划 003 U7：轮次用尽后申请人只剩"复制再申请"，管理员只有"重置轮次"
+    expect(last.ticket.allowedActions).toEqual(['COPY'])
+    const adminDetail = await admin.get(`/res/tickets/${ticket.id}`)
+    expect(adminDetail.data.ticket.allowedActions).toEqual(['RESET_ROUNDS'])
+    expect((await manager.post(`/res/tickets/${ticket.id}/reset-rounds`, { version: last.ticket.version, reason: '主管不能重置轮次' })).code).toBe(2004)
+
+    const reset = await admin.post(`/res/tickets/${ticket.id}/reset-rounds`, { version: last.ticket.version, reason: '验收：确认容量恢复后重置轮次' })
+    expect(reset.code).toBe(200)
+    expect(reset.data).toMatchObject({ status: 'PROVISION_FAILED', currentRound: 3, maxRounds: 3, roundLimit: 6, terminal: false })
+    // 重置不自动重试：没有新轮次
+    const [roundsAfterReset] = await db.query<mysql.RowDataPacket[]>('SELECT COUNT(*) AS n FROM res_ticket_execution WHERE ticket_id = ?', [ticket.id])
+    expect(Number(roundsAfterReset[0].n)).toBe(3)
+
+    await setMockMode(admin, 'success')
+    expect((await employee.post(`/res/tickets/${ticket.id}/retry`, { expectedRound: 3 })).code).toBe(200)
+    const done = await waitForTicket(employee, ticket.id, ['PROVISIONED'], 30_000)
+    expect(done.executions.map((round: any) => [round.roundNo, round.status])).toEqual([[1, 'FAILED'], [2, 'FAILED'], [3, 'FAILED'], [4, 'SUCCEEDED']])
+    const resetEvent = done.events.find((event: any) => event.eventType === 'ROUNDS_RESET')
+    expect(resetEvent.detail).toMatchObject({ reason: '验收：确认容量恢复后重置轮次', before: { currentRound: 3, roundCredit: 0 }, after: { currentRound: 3, roundCredit: 3 } })
+    expect((await mockCounts(db, ticket.id)).instances).toBe(1)
+  }, 210_000)
 
   it('计划 003 covers AE1：云平台凭据失效（401）时本轮 1 次尝试即失败、job 被丢弃且不计入轮次上限；切回 success 后重试，第 2 轮成功', async () => {
     await setMockMode(admin, 'unauthorized')

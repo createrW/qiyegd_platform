@@ -9,7 +9,7 @@ import { type Browser, type BrowserContext, expect, type Locator, type Page, tes
 import { Api, setMockMode, submitTicket } from '../support/api'
 import { parseCsvRows } from '../support/csv'
 import { closeRedis, pauseProvisionQueue, resumeProvisionQueue } from '../support/redis'
-import { buttonName, expectDetailMatchesApi, fillTicketForm, loginUI, modal, openPage, screenshot, ticketRow } from '../support/ui'
+import { buttonName, expectDetailMatchesApi, fillTicketForm, formItem, loginUI, modal, openPage, screenshot, ticketRow } from '../support/ui'
 
 // 用例彼此独立（各自新建工单），由 playwright.config 的 workers: 1 保证按顺序逐个执行；
 // 不使用 serial 模式，否则一个用例失败会让其后的用例全部跳过，跨浏览器运行时看不到完整的失败清单
@@ -22,12 +22,22 @@ let bEmp1: Api
 /** 用例里手动创建的浏览器上下文：不会随用例结束自动关闭，由 afterEach 统一关闭 */
 const openContexts: BrowserContext[] = []
 
-async function signedIn(browser: Browser, username: string): Promise<Page> {
+async function signedIn(browser: Browser, username: string, password?: string): Promise<Page> {
   const context = await browser.newContext()
   openContexts.push(context)
   const page = await context.newPage()
-  await loginUI(page, username)
+  await loginUI(page, username, password)
   return page
+}
+
+/** 经接口等到工单的第 round 轮开通失败（fail 模式下每轮 3 次尝试、退避 3s + 9s，约 12 秒） */
+async function waitForRoundFailed(api: Api, id: number, round: number): Promise<any> {
+  let detail: any
+  await expect.poll(async () => {
+    detail = await api.detail(id)
+    return `${detail.ticket.status}:${detail.ticket.currentRound}`
+  }, { timeout: 45_000, intervals: [1000] }).toBe(`PROVISION_FAILED:${round}`)
+  return detail
 }
 
 /** 等待列表接口返回后再做“不包含”断言，避免数据未加载造成误判 */
@@ -197,6 +207,59 @@ test('AE6：模拟云失败后详情页显示失败原因与重试按钮；切�
     await expect(page.locator('.ant-timeline')).toContainText('发起重试')
     await expect(page.getByTestId('action-retry')).toHaveCount(0)
     await screenshot(page, 'ae6-02-retried-and-provisioned')
+  }
+  finally {
+    await setMockMode(admin, 'success')
+  }
+})
+
+test('计划 003 U7（AE3 / AE4）：轮次用尽后申请人“复制再申请”并提交成功；管理员在详情页填写原因重置轮次后出现“重试开通”', async ({ browser }) => {
+  await setMockMode(admin, 'fail')
+  try {
+    // 用接口把 3 轮都耗尽：每轮失败后由申请人重试，第 3 轮失败后轮次用尽
+    const ticket = await submitTicket(aEmp1, `E2E 轮次用尽 ${Date.now()}`, aMgr)
+    for (const round of [1, 2]) {
+      await waitForRoundFailed(aEmp1, ticket.id, round)
+      expect((await aEmp1.post(`/res/tickets/${ticket.id}/retry`, { expectedRound: round })).code).toBe(200)
+    }
+    await waitForRoundFailed(aEmp1, ticket.id, 3)
+    await setMockMode(admin, 'success')
+
+    // 申请人：没有重试与重置入口，失败说明指向“复制再申请”；复制以原内容预填，提交出一张新工单
+    const employee = await signedIn(browser, 'a_emp1')
+    await openPage(employee, `/resource-ticket/detail?id=${ticket.id}`)
+    await expect(employee.getByTestId('ticket-status')).toHaveText('开通失败')
+    await expect(employee.getByTestId('failure-reason')).toContainText('如仍需资源请“复制再申请”')
+    await expect(employee.getByTestId('action-retry')).toHaveCount(0)
+    await expect(employee.getByTestId('action-reset_rounds')).toHaveCount(0)
+    await employee.getByTestId('action-copy').click()
+    const copyDialog = modal(employee, `复制再申请（来自 #${ticket.id}）`)
+    await expect(formItem(copyDialog, '用途说明').locator('textarea')).toHaveValue(ticket.purpose)
+    const submitted = employee.waitForResponse(response => /\/res\/tickets$/.test(response.url()) && response.request().method() === 'POST')
+    await copyDialog.getByRole('button', { name: buttonName('提交') }).click()
+    const created = await (await submitted).json()
+    expect(created.code).toBe(200)
+    expect(created.data.ticket.id).not.toBe(ticket.id)
+    expect(created.data.ticket).toMatchObject({ status: 'PENDING_APPROVAL', purpose: ticket.purpose })
+    await screenshot(employee, 'u7-01-copy-after-rounds-exhausted')
+
+    // 管理员：失败说明指向“重置轮次”；原因为空时沿用表单的校验提示，填写后重置，随后出现重试入口
+    const adminPage = await signedIn(browser, 'admin', 'a123456')
+    await openPage(adminPage, `/resource-ticket/detail?id=${ticket.id}`)
+    await expect(adminPage.getByTestId('failure-reason')).toContainText('可点击“重置轮次”并填写原因')
+    await adminPage.getByTestId('action-reset_rounds').click()
+    const resetDialog = modal(adminPage, '重置轮次')
+    const reason = formItem(resetDialog, '重置原因')
+    await expect(reason.locator('label')).toBeVisible()
+    await resetDialog.getByRole('button', { name: '确认重置' }).click()
+    await expect(reason).toContainText('请填写重置原因')
+    await reason.locator('textarea').fill('E2E：确认容量恢复后重置轮次')
+    await resetDialog.getByRole('button', { name: '确认重置' }).click()
+    await expect(adminPage.getByTestId('action-retry')).toBeVisible()
+    await expect(adminPage.getByTestId('action-reset_rounds')).toHaveCount(0)
+    await expect(adminPage.locator('.ant-timeline')).toContainText('E2E：确认容量恢复后重置轮次')
+    await screenshot(adminPage, 'u7-02-admin-reset-rounds')
+    expect((await aEmp1.detail(ticket.id)).ticket).toMatchObject({ status: 'PROVISION_FAILED', roundLimit: 6, allowedActions: ['RETRY'] })
   }
   finally {
     await setMockMode(admin, 'success')

@@ -15,6 +15,7 @@ import type {
   TicketView,
   WorkerStatus,
 } from '@/api/resource-ticket';
+import type { PermissionType } from '@/permission/permCode';
 import { formatToDateTime } from '@/utils/dateUtil';
 
 export interface TagMeta {
@@ -103,6 +104,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   ATTEMPT_SUCCEEDED: '尝试成功',
   EXECUTION_FAILED: '本轮开通失败',
   PROVISIONED: '开通完成',
+  ROUNDS_RESET: '重置轮次',
 };
 
 export const ACTOR_TYPE_META: Record<EventView['actorType'], TagMeta> = {
@@ -155,19 +157,36 @@ export function pollIntervalOf(
 /** 云厂商的配置类错误（HTTP 400/401/403/422）：立即失败，本轮不计入轮次上限（计划 003 KTD4） */
 export const PROVIDER_CONFIG_ERROR = 'PROVIDER_CONFIG';
 
-/** 开通失败时详情页的说明：失败原因、配置类错误的引导与还能否重试，轮次上限一律用有效上限 */
-export function failureDescriptionOf(
-  ticket: Pick<TicketView, 'lastErrorCode' | 'lastErrorMessage' | 'currentRound' | 'roundLimit'>,
-): string {
+type FailureTicket = Pick<
+  TicketView,
+  'lastErrorCode' | 'lastErrorMessage' | 'currentRound' | 'roundLimit' | 'allowedActions'
+>;
+
+/**
+ * 失败后的下一步，按当前用户实际可用的操作给出（计划 003 U7：提示与可用操作一致）：
+ * 还能重试时给出轮次；用尽后管理员提示"重置轮次"，申请人提示"复制再申请"。
+ */
+function nextStepHint(ticket: FailureTicket): string {
+  if (ticket.currentRound < ticket.roundLimit) {
+    const round = `第 ${ticket.currentRound + 1} 轮（最多 ${ticket.roundLimit} 轮）`;
+    return ticket.allowedActions.includes('RETRY')
+      ? `可点击“重试开通”发起${round}。`
+      : `申请人、本部门主管或管理员可发起${round}。`;
+  }
+  const hints = ['已达到最大轮次，不能再重试'];
+  if (ticket.allowedActions.includes('RESET_ROUNDS'))
+    hints.push('确认问题已解决后可点击“重置轮次”并填写原因，恢复重试');
+  if (ticket.allowedActions.includes('COPY')) hints.push('如仍需资源请“复制再申请”');
+  return `${hints.join('；')}。`;
+}
+
+/** 开通失败时详情页的说明：失败原因、配置类错误的引导与下一步，轮次上限一律用有效上限 */
+export function failureDescriptionOf(ticket: FailureTicket): string {
   const configHint =
     ticket.lastErrorCode === PROVIDER_CONFIG_ERROR
       ? '云平台配置有误，请联系管理员；本轮不计入重试次数。'
       : '';
-  const retryHint =
-    ticket.currentRound < ticket.roundLimit
-      ? `可点击“重试开通”发起第 ${ticket.currentRound + 1} 轮（最多 ${ticket.roundLimit} 轮）。`
-      : '已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。';
-  return [ticket.lastErrorMessage ?? '', configHint, retryHint].filter(Boolean).join(' ');
+  return [ticket.lastErrorMessage ?? '', configHint, nextStepHint(ticket)].filter(Boolean).join(' ');
 }
 
 /** 瞬时错误的退避重试：最多 3 次，之后暂停自动刷新 */
@@ -177,12 +196,25 @@ export function pollBackoffMs(failures: number): number {
   return Math.min(2000 * 2 ** Math.max(0, failures - 1), 8000);
 }
 
+/** 每个操作对应的按钮权限（与后端 @Perm 一致） */
+export const ACTION_PERMS: Record<TicketAction, PermissionType> = {
+  EDIT: 'res:ticket:update',
+  WITHDRAW: 'res:ticket:update',
+  APPROVE: 'res:ticket:approve',
+  REJECT: 'res:ticket:approve',
+  RETRY: 'res:ticket:retry',
+  // 复用重试的权限码（计划 003 KTD5），真正只放行管理员的限定在服务端
+  RESET_ROUNDS: 'res:ticket:retry',
+  COPY: 'res:ticket:create',
+};
+
 export const ACTION_LABELS: Record<TicketAction, string> = {
   EDIT: '编辑',
   WITHDRAW: '撤回',
   APPROVE: '同意',
   REJECT: '驳回',
   RETRY: '重试开通',
+  RESET_ROUNDS: '重置轮次',
   COPY: '复制再申请',
 };
 
@@ -190,8 +222,8 @@ export const ACTION_LABELS: Record<TicketAction, string> = {
 export const PAGE_ACTIONS = {
   mine: ['EDIT', 'WITHDRAW', 'RETRY', 'COPY'],
   approval: ['APPROVE', 'REJECT'],
-  track: ['APPROVE', 'REJECT', 'RETRY'],
-  detail: ['APPROVE', 'REJECT', 'EDIT', 'WITHDRAW', 'RETRY', 'COPY'],
+  track: ['APPROVE', 'REJECT', 'RETRY', 'RESET_ROUNDS'],
+  detail: ['APPROVE', 'REJECT', 'EDIT', 'WITHDRAW', 'RETRY', 'RESET_ROUNDS', 'COPY'],
 } satisfies Record<string, TicketAction[]>;
 
 export type ActionPage = keyof typeof PAGE_ACTIONS;
@@ -339,6 +371,8 @@ export function describeEvent(event: EventView): string {
       return `原任务状态 ${detail.previousJobState ?? '-'}，剩余自动尝试 ${detail.remainingAttempts ?? '-'} 次`;
     case 'RETRY_REQUESTED':
       return `发起第 ${detail.roundNo ?? '-'} 轮开通`;
+    case 'ROUNDS_RESET':
+      return `原因：${detail.reason ?? '-'}（轮次额度 ${detail.before?.roundCredit ?? '-'} → ${detail.after?.roundCredit ?? '-'}）`;
     default:
       return '';
   }

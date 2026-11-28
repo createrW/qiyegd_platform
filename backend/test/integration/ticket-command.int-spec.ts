@@ -21,6 +21,7 @@ import {
 } from '~/modules/resource-ticket/domain/ticket-status'
 import { CreateTicketDto } from '~/modules/resource-ticket/dto/create-ticket.dto'
 import { RejectTicketDto } from '~/modules/resource-ticket/dto/decision.dto'
+import { ResetRoundsDto } from '~/modules/resource-ticket/dto/reset-rounds.dto'
 import { UpdateTicketDto } from '~/modules/resource-ticket/dto/update-ticket.dto'
 import { VersionDto } from '~/modules/resource-ticket/dto/version.dto'
 import { ProvisionQueueService } from '~/modules/resource-ticket/queue/provision-queue.service'
@@ -32,7 +33,7 @@ import { TicketQueryService } from '~/modules/resource-ticket/services/ticket-qu
 
 import { createTicketTestingModule } from '../support/test-app'
 import { openTestConnection, resetTicketTables } from '../support/test-db'
-import { insertTicket, USERS } from '../support/ticket-fixtures'
+import { insertExecution, insertTicket, USERS } from '../support/ticket-fixtures'
 
 const NOT_FOUND = 2001
 const STATE_CONFLICT = 2002
@@ -540,6 +541,122 @@ describe('工单命令（U5）', () => {
       const aMgr = await actorOf(USERS.aMgr)
       const view = await commands.retry(aMgr, id, { expectedRound: 1 })
       expect(view).toMatchObject({ status: TicketStatus.PROVISIONING, currentRound: 2 })
+    })
+  })
+
+  describe('重置轮次与复制再申请（计划 003 U7）', () => {
+    const REASON = '云平台容量已扩容，人工确认后重置'
+
+    /** 第 3 轮失败、轮次已用尽的工单，带第 1～3 轮的执行记录（用来确认重置后新轮次不撞唯一键） */
+    async function exhaustedTicket(): Promise<number> {
+      const id = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISION_FAILED, currentRound: 3 })
+      for (const roundNo of [1, 2, 3])
+        await insertExecution(conn, { ticketId: id, roundNo, status: ExecutionStatus.FAILED, failedAttempts: 3 })
+      return id
+    }
+
+    async function resetEvents(ticketId: number): Promise<mysql.RowDataPacket[]> {
+      const [rows] = await conn.query<mysql.RowDataPacket[]>(
+        'SELECT actor_type, actor_name, from_status, to_status, detail FROM res_ticket_event WHERE ticket_id = ? AND event_type = ? ORDER BY id',
+        [ticketId, TicketEventType.ROUNDS_RESET],
+      )
+      return rows
+    }
+
+    /** 等到被 holder 连接的行锁阻塞的请求达到 n 个（取自 performance_schema） */
+    async function waitForLockWaiters(holder: mysql.Connection, n: number): Promise<void> {
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline) {
+        const [rows] = await holder.query<mysql.RowDataPacket[]>(
+          'SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits '
+          + 'WHERE BLOCKING_THREAD_ID = (SELECT THREAD_ID FROM performance_schema.threads WHERE PROCESSLIST_ID = CONNECTION_ID())',
+        )
+        if (Number(rows[0].n) >= n)
+          return
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      throw new Error(`5 秒内没有观察到 ${n} 个等待行锁的请求`)
+    }
+
+    it('covers AE4：轮次用尽后管理员重置，round_credit = current_round、版本加 1，事件含原因与前后值；随后申请人重试，新轮次为第 4 轮且不撞唯一键', async () => {
+      const id = await exhaustedTicket()
+      const before = await ticketRow(id)
+      const admin = await actorOf(USERS.admin)
+      const aEmp1 = await actorOf(USERS.aEmp1)
+      const queries = moduleRef.get(TicketQueryService)
+      // 重置前：管理员只有"重置轮次"，申请人只有"复制再申请"
+      expect((await queries.getDetail(admin, id)).ticket.allowedActions).toEqual(['RESET_ROUNDS'])
+      expect((await queries.getDetail(aEmp1, id)).ticket.allowedActions).toEqual(['COPY'])
+
+      const view = await commands.resetRounds(admin, id, { version: before.version, reason: REASON })
+
+      expect(view).toMatchObject({ status: TicketStatus.PROVISION_FAILED, currentRound: 3, maxRounds: 3, roundLimit: 6, terminal: false, allowedActions: ['RETRY'] })
+      expect(await ticketRow(id)).toMatchObject({ status: TicketStatus.PROVISION_FAILED, current_round: 3, round_credit: 3, version: before.version + 1 })
+      const [event, ...more] = await resetEvents(id)
+      expect(more).toHaveLength(0)
+      expect(event).toMatchObject({ actor_type: 'USER', actor_name: admin.name, from_status: TicketStatus.PROVISION_FAILED, to_status: TicketStatus.PROVISION_FAILED })
+      expect(event.detail).toEqual({ reason: REASON, version: before.version, before: { currentRound: 3, roundCredit: 0 }, after: { currentRound: 3, roundCredit: 3 } })
+      // 重置不入队，也不新建轮次
+      expect(queue.enqueue).not.toHaveBeenCalled()
+      expect(await executions(id)).toHaveLength(3)
+
+      const retried = await commands.retry(aEmp1, id, { expectedRound: 3 })
+      expect(retried).toMatchObject({ status: TicketStatus.PROVISIONING, currentRound: 4, roundLimit: 6 })
+      expect((await executions(id)).map(row => row.round_no)).toEqual([1, 2, 3, 4])
+      expect(queue.enqueue).toHaveBeenCalledTimes(1)
+    })
+
+    it('拒绝：主管与申请人返回 2004；未用尽或状态不是开通失败返回 2002；旧版本返回 2003；工单不存在返回 2001；工单均不变', async () => {
+      const admin = await actorOf(USERS.admin)
+      const exhausted = await exhaustedTicket()
+      await conn.query('UPDATE res_ticket SET version = 5 WHERE id = ?', [exhausted])
+      const notExhausted = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISION_FAILED, currentRound: 2 })
+      const provisioned = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISIONED, currentRound: 3 })
+
+      expect(await codeOf(commands.resetRounds(await actorOf(USERS.aMgr), exhausted, { version: 5, reason: REASON }))).toBe(FORBIDDEN)
+      expect(await codeOf(commands.resetRounds(await actorOf(USERS.aEmp1), exhausted, { version: 5, reason: REASON }))).toBe(FORBIDDEN)
+      expect(await codeOf(commands.resetRounds(admin, notExhausted, { version: 1, reason: REASON }))).toBe(STATE_CONFLICT)
+      expect(await codeOf(commands.resetRounds(admin, provisioned, { version: 1, reason: REASON }))).toBe(STATE_CONFLICT)
+      expect(await codeOf(commands.resetRounds(admin, exhausted, { version: 4, reason: REASON }))).toBe(VERSION_CONFLICT)
+      expect(await codeOf(commands.resetRounds(admin, 999_999, { version: 1, reason: REASON }))).toBe(NOT_FOUND)
+
+      expect(await ticketRow(exhausted)).toMatchObject({ round_credit: 0, version: 5 })
+      for (const id of [exhausted, notExhausted, provisioned])
+        expect(await resetEvents(id)).toHaveLength(0)
+    })
+
+    it('参数校验：原因去除首尾空白后不足 2 个字符、超过 500 个字符或缺少版本号都被拒绝', async () => {
+      await expect(pipe.transform({ version: 3, reason: '  好  ' }, body(ResetRoundsDto))).rejects.toThrow()
+      await expect(pipe.transform({ version: 3, reason: 'x'.repeat(501) }, body(ResetRoundsDto))).rejects.toThrow()
+      await expect(pipe.transform({ version: 3 }, body(ResetRoundsDto))).rejects.toThrow()
+      await expect(pipe.transform({ reason: REASON }, body(ResetRoundsDto))).rejects.toThrow()
+      expect(await pipe.transform({ version: '3', reason: `  ${REASON}  ` }, body(ResetRoundsDto))).toEqual({ version: 3, reason: REASON })
+    })
+
+    it('两个重置请求以同一版本并发（同一管理员账号模拟两人）：恰好一个成功，另一个得到 2003，只留下一条重置事件', async () => {
+      const id = await exhaustedTicket()
+      const { version } = await ticketRow(id)
+      const admin = await actorOf(USERS.admin)
+      const holder = await openTestConnection()
+      try {
+        // 先占住工单行：两个请求都通过资格预检（普通读取不受行锁影响），再一起阻塞在事务内的加锁读取上，
+        // 放开后先拿到锁的一方提交，另一方的条件更新因版本已变而影响 0 行
+        await holder.query('START TRANSACTION')
+        await holder.query('SELECT id FROM res_ticket WHERE id = ? FOR UPDATE', [id])
+        const codes = Promise.all([
+          codeOf(commands.resetRounds(admin, id, { version, reason: `${REASON}（甲）` })),
+          codeOf(commands.resetRounds(admin, id, { version, reason: `${REASON}（乙）` })),
+        ])
+        await waitForLockWaiters(holder, 2)
+        await holder.query('COMMIT')
+        expect((await codes).sort((a, b) => a - b)).toEqual([0, VERSION_CONFLICT])
+      }
+      finally {
+        await holder.query('ROLLBACK').catch(() => undefined)
+        await holder.end()
+      }
+      expect(await resetEvents(id)).toHaveLength(1)
+      expect(await ticketRow(id)).toMatchObject({ round_credit: 3, version: version + 1 })
     })
   })
 
