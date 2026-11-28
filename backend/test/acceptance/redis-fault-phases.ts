@@ -7,8 +7,9 @@
  *
  *   assert-online              轮询 /meta 直到执行器在线（Redis 正常时调用）
  *   prepare <stop|pause|acl>   登录并缓存会话，提交一张待审批工单；stop / pause 另造一条“已排队但无 job”的对账候选，
- *                              acl 另造一张开通失败、待重试的工单
- *   act <stop|pause|acl>       故障期间：审批与 /meta（acl 另做重试），均带客户端超时并计时
+ *                              并注销一个 a_emp2 的令牌（计划 003 AE13，注销后先确认它已被拒绝）；acl 另造一张开通失败、待重试的工单
+ *   act <stop|pause|acl>       故障期间：审批与 /meta（acl 另做重试），均带客户端超时并计时；
+ *                              stop / pause 另用已注销的令牌请求工单列表，断言拿不到成功响应
  *   sample-locks <ms>          故障期间另开 MySQL 连接，采样执行轮次行锁的持有情况
  *   verify <stop|pause|acl>    故障复位后：等待收敛，断言每张工单已开通、模拟云实例为 1、事件可解释
  *   reset                      复位模拟云模式为 success 并恢复开通队列（幂等，供宿主脚本退出时调用）
@@ -37,6 +38,8 @@ interface FaultState {
   candidateTicketId?: number
   /** acl：故障前已开通失败、故障期间重试的工单 */
   retryTicket?: { id: number, expectedRound: number }
+  /** stop / pause：故障前已注销的 a_emp2 令牌（计划 003 AE13） */
+  revokedSession?: { username: string, token: string }
 }
 
 interface Timed<T> {
@@ -119,6 +122,20 @@ async function prepareRequeueCandidate(employee: ApiClient, manager: ApiClient, 
   }
 }
 
+/**
+ * 计划 003 AE13：注销一个令牌并确认它在 Redis 正常时已被拒绝，供故障期间检查鉴权是否“失败即拒绝”。
+ * 用 a_emp2：未开启多端登录时注销会让该用户的其他会话一并失效，不能影响本实验缓存的其他会话
+ */
+async function prepareRevokedSession(): Promise<FaultState['revokedSession']> {
+  const revoked = await ApiClient.login('a_emp2')
+  const logout = await revoked.get('/account/logout')
+  assert(logout.code === 200, `注销失败：${logout.code} ${logout.message}`)
+  const control = await revoked.get('/res/tickets/mine?page=1&pageSize=1')
+  assert(control.code !== 200, `Redis 正常时已注销的令牌应被拒绝，实际 code ${control.code}`)
+  log(`已注销 a_emp2 的一个令牌；Redis 正常时用它请求返回 HTTP ${control.http}，code ${control.code}（${control.message}）`)
+  return { username: revoked.username, token: revoked.sessionToken() }
+}
+
 /** fail 模式下让一张工单自动尝试耗尽、置为开通失败，供故障期间手动重试 */
 async function prepareFailedTicket(employee: ApiClient, manager: ApiClient, admin: ApiClient): Promise<FaultState['retryTicket']> {
   await setMockMode(admin, 'fail')
@@ -153,10 +170,13 @@ async function prepare(mode: FaultMode): Promise<void> {
     },
     approveTicket: { id: ticket.id, version: ticket.version },
   }
-  if (mode === 'acl')
+  if (mode === 'acl') {
     state.retryTicket = await prepareFailedTicket(employee, manager, admin)
-  else
+  }
+  else {
     state.candidateTicketId = await prepareRequeueCandidate(employee, manager, mode)
+    state.revokedSession = await prepareRevokedSession()
+  }
   await writeFile(statePath(mode), JSON.stringify(state), { mode: 0o600 })
   log(`准备完成：待审批工单 ${ticket.id}`)
 }
@@ -171,8 +191,10 @@ async function act(mode: FaultMode): Promise<void> {
   ])
   obs(`故障期间审批工单 ${id}：${describe(approve)}`)
   obs(`故障期间 /meta：${describe(meta)}${meta.result?.data?.worker ? `，执行器 ${JSON.stringify(meta.result.data.worker)}` : ''}`)
-  if (mode !== 'acl')
+  if (mode !== 'acl') {
+    await assertRevokedStillRejected(state)
     return
+  }
 
   // acl 只拒绝脚本命令：鉴权所用的普通读写正常，因此审批应成功、入队失败并留下 ENQUEUE_FAILED，等待对账补投
   assert(approve.result?.code === 200, `acl 下审批应成功，实际 ${describe(approve)}`)
@@ -196,6 +218,18 @@ async function act(mode: FaultMode): Promise<void> {
   const lastEnqueueFailed = retried.events.filter((event: any) => event.eventType === 'ENQUEUE_FAILED').length
   assert(lastEnqueueFailed >= 1, `重试后应有 ENQUEUE_FAILED 事件，实际 ${eventTypes(retried).join(' > ')}`)
   log(`工单 ${retryTicket.id} 重试成功、入队失败（ENQUEUE_FAILED）`)
+}
+
+/** 计划 003 AE13：故障期间已注销的令牌拿不到成功响应——守卫查不到黑名单时应失败，而不是放行 */
+async function assertRevokedStillRejected(state: FaultState): Promise<void> {
+  const session = state.revokedSession
+  assert(session, '缺少已注销的会话（prepare 阶段应已生成）')
+  const revoked = ApiClient.fromToken(session.username, session.token)
+  const outcome = await timed(() => revoked.get('/res/tickets/mine?page=1&pageSize=1', CLIENT_TIMEOUT_MS))
+  obs(`故障期间用已注销的令牌请求工单列表：${describe(outcome)}`)
+  const succeeded = outcome.result !== undefined && outcome.result.http >= 200 && outcome.result.http < 300 && outcome.result.code === 200
+  assert(!succeeded, `故障期间已注销的令牌不应拿到成功响应，实际 ${describe(outcome)}`)
+  log('故障期间已注销的令牌没有拿到成功响应')
 }
 
 async function sampleLocks(durationMs: number): Promise<void> {

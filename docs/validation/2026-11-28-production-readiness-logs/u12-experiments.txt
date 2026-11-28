@@ -1,0 +1,102 @@
+# U12 运行栈实验摘录（scripts/devenv.sh sigterm-test、redis-fault-test all、redis-fault-test health）
+
+## sigterm
+[devenv] 若本脚本被强杀（kill -9），请运行 scripts/devenv.sh sigterm-test reset 收尾
+[sigterm] /meta 报告执行器在线（在线数 1）
+[devenv] == sigterm-test 场景一：开通进行中发送 SIGTERM ==
+[sigterm] 工单 1368 第 1 次尝试执行中（执行者 63a805d3d37d:7:0b0445）
+[devenv] [obs] SIGTERM 后 4868ms 退出，退出码 143（单次观测）
+[sigterm] worker 63a805d3d37d:7:0b0445 的在线心跳键已删除（优雅关闭时由心跳服务删除，页面立即显示离线）
+[sigterm][worker 日志] [Nest] 7  - 11/28/2026, 9:51:50 PM     LOG [ProvisionReconcilerService] event=reconcile.stopped state=idle src=ProvisionReconcilerService
+[sigterm][worker 日志] [Nest] 7  - 11/28/2026, 9:51:55 PM    WARN [ProvisionExecutorService] event=attempt.failed ticketId=1368 executionId=926 attemptNo=1 workerId=63a805d3d37d:7:0b0445 errorCode=PROVIDER_TIMEOUT durationMs=5030 final=false src=ProvisionExecutorService
+[sigterm][worker 日志] [Nest] 7  - 11/28/2026, 9:51:55 PM     LOG [ProvisionExecutorService] event=retry.scheduled ticketId=1368 executionId=926 attemptNo=1 workerId=63a805d3d37d:7:0b0445 delayMs=3000 src=ProvisionExecutorService
+[devenv] worker 已重新启动：2026-11-28T13:51:57.012841083Z
+[sigterm] 尝试记录：#1 FAILED PROVIDER_TIMEOUT（63a805d3d37d:7:0b0445） | #2 SUCCEEDED（63a805d3d37d:7:809f20）
+[sigterm] 模拟云：实例 1 台，请求结果 TIMEOUT_CREATED > EXISTING
+[sigterm] 事件：SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_FAILED > RETRY_SCHEDULED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED
+[sigterm][obs] worker 重新启动后 525ms 内观察到已开通（单次观测）
+[sigterm] /meta 报告执行器在线（在线数 1）
+[devenv] == sigterm-test 场景二：docker stop -t 1（宽限不足被强杀）后重新拉起 ==
+[sigterm] 工单 1369 第 1 次尝试执行中（执行者 63a805d3d37d:7:809f20）
+[devenv] [obs] docker stop -t 1 后 1174ms 停止，退出码 137（单次观测）
+[sigterm][obs] worker 63a805d3d37d:7:809f20 的在线心跳键已不存在（单次观测）
+[devenv] worker 已重新启动：2026-11-28T13:52:02.597371025Z
+[sigterm] 尝试记录：#1 INTERRUPTED WORKER_INTERRUPTED（63a805d3d37d:7:809f20） | #2 SUCCEEDED（63a805d3d37d:7:4ef235）
+[sigterm] 模拟云：实例 1 台，请求结果 TIMEOUT_CREATED > EXISTING
+[sigterm] 事件：SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_INTERRUPTED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED
+[sigterm][obs] worker 重新启动后 15521ms 内观察到已开通（单次观测）
+[devenv] sigterm-test all 全部通过
+
+## redis-fault-all
+[devenv] 若本脚本被强杀（kill -9），请运行 scripts/devenv.sh redis-fault-test reset 手动复位
+[devenv] == Redis 故障注入：stop ==
+[redis-fault] /meta 报告执行器在线（在线数 1）
+[redis-fault] 对账候选：工单 1371（执行轮次 928）已同意，job 已删除，等待对账器在故障期间补投
+[redis-fault] 已注销 a_emp2 的一个令牌；Redis 正常时用它请求返回 HTTP 200，code 1101（登录无效，请重新登录）
+[redis-fault] 准备完成：待审批工单 1370
+[devenv] 已注入故障：stop
+[redis-fault][obs] 故障期间审批工单 1370：HTTP 500，code 500（Reached the max retries per request limit (which is 20). Refer to "maxRetriesPerRequest" option for details.），耗时 9944ms（单次观测）
+[redis-fault][obs] 故障期间 /meta：HTTP 500，code 500（Reached the max retries per request limit (which is 20). Refer to "maxRetriesPerRequest" option for details.），耗时 9935ms（单次观测）
+[redis-fault][obs] 故障期间用已注销的令牌请求工单列表：客户端 15000ms 超时中止，耗时 15017ms（单次观测）
+[redis-fault] 故障期间已注销的令牌没有拿到成功响应
+[redis-fault][obs] 执行轮次行锁采样 60 次（间隔 500ms，共 30000ms）：观察到 3 个持锁事务，各自已持续的最长时间 3335ms、3001ms、653ms（单次观测）
+[devenv] [obs] 故障持续 58017ms 后已复位（单次观测）
+[redis-fault][obs] 故障期间的审批未生效，恢复后再次审批：HTTP 201，code 200（单次观测）
+[redis-fault][obs] 工单 1370：恢复后 14411ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ENQUEUE_FAILED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 工单 1371：恢复后 14421ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 对账候选 1371 由对账器补投恢复（有 EXECUTION_REQUEUED 事件）（单次观测）
+[redis-fault] 全部 2 张工单已开通，各自模拟云实例为 1
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-28T13:42:02.490072091Z；worker 重启 0 次、启动于 2026-11-28T13:52:02.597371025Z；
+[devenv] Redis 故障注入 stop 通过
+[devenv] == Redis 故障注入：pause ==
+[redis-fault] /meta 报告执行器在线（在线数 1）
+[redis-fault] 对账候选：工单 1373（执行轮次 930）已同意，job 已删除，等待对账器在故障期间补投
+[redis-fault] 已注销 a_emp2 的一个令牌；Redis 正常时用它请求返回 HTTP 200，code 1101（登录无效，请重新登录）
+[redis-fault] 准备完成：待审批工单 1372
+[devenv] 已注入故障：pause
+[redis-fault][obs] 故障期间审批工单 1372：客户端 15000ms 超时中止，耗时 15017ms（单次观测）
+[redis-fault][obs] 故障期间 /meta：客户端 15000ms 超时中止，耗时 15012ms（单次观测）
+[redis-fault][obs] 故障期间用已注销的令牌请求工单列表：客户端 15000ms 超时中止，耗时 15003ms（单次观测）
+[redis-fault] 故障期间已注销的令牌没有拿到成功响应
+[redis-fault][obs] 执行轮次行锁采样 60 次（间隔 500ms，共 30000ms）：观察到 2 个持锁事务，各自已持续的最长时间 3326ms、3000ms（单次观测）
+[devenv] [obs] 故障持续 62113ms 后已复位（单次观测）
+[redis-fault][obs] 故障期间的审批已生效（恢复后 24ms 内观察到 PROVISIONED）（单次观测）
+[redis-fault][obs] 工单 1372：恢复后 32ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 工单 1373：恢复后 43ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 对账候选 1373 由迟到成功的补投命令恢复（无 EXECUTION_REQUEUED 事件，属已知审计空缺）（单次观测）
+[redis-fault] 全部 2 张工单已开通，各自模拟云实例为 1
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-28T13:42:02.490072091Z；worker 重启 0 次、启动于 2026-11-28T13:52:02.597371025Z；
+[devenv] Redis 故障注入 pause 通过
+[devenv] == Redis 故障注入：acl ==
+[redis-fault] /meta 报告执行器在线（在线数 1）
+[redis-fault] 待重试工单 1375 已开通失败（第 1 轮）
+[redis-fault] 准备完成：待审批工单 1374
+[devenv] 已注入故障：acl
+[redis-fault][obs] 故障期间审批工单 1374：HTTP 201，code 200（success），耗时 41ms（单次观测）
+[redis-fault][obs] 故障期间 /meta：HTTP 200，code 200（success），耗时 16ms，执行器 {"online":true,"workers":1,"lastSeenAt":"2026-11-28T13:54:53.453Z"}（单次观测）
+[redis-fault] 工单 1374 审批成功、入队失败（ENQUEUE_FAILED），队列中无对应 job
+[redis-fault][obs] 故障期间重试工单 1375：HTTP 201，code 200（success），耗时 9ms（单次观测）
+[redis-fault] 工单 1375 重试成功、入队失败（ENQUEUE_FAILED）
+[devenv] ACL 已复位：default 用户规则与注入前逐字一致
+[devenv] [obs] 故障持续 1210ms 后已复位（单次观测）
+[redis-fault][obs] 故障期间的审批已生效（恢复后 20ms 内观察到 PROVISIONING）（单次观测）
+[redis-fault][obs] 工单 1374：恢复后 22157ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ENQUEUE_FAILED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault][obs] 工单 1375：恢复后 22177ms 内观察到 PROVISIONED；事件 SUBMITTED > APPROVED > EXECUTION_QUEUED > ATTEMPT_STARTED > ATTEMPT_FAILED > RETRY_SCHEDULED > ATTEMPT_STARTED > ATTEMPT_FAILED > RETRY_SCHEDULED > ATTEMPT_STARTED > ATTEMPT_FAILED > EXECUTION_FAILED > RETRY_REQUESTED > EXECUTION_QUEUED > ENQUEUE_FAILED > EXECUTION_REQUEUED > ATTEMPT_STARTED > ATTEMPT_SUCCEEDED > PROVISIONED（单次观测）
+[redis-fault] 全部 2 张工单已开通，各自模拟云实例为 1
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-28T13:42:02.490072091Z；worker 重启 0 次、启动于 2026-11-28T13:52:02.597371025Z；
+[devenv] Redis 故障注入 acl 通过
+[devenv] redis-fault-test all 全部通过
+[redis-fault] 模拟云模式已复位为 success，开通队列未处于暂停
+
+## redis-health
+[devenv] 若本脚本被强杀（kill -9），请运行 scripts/devenv.sh redis-fault-test reset 手动复位
+[devenv] == Redis 故障注入：health（挂起 60 秒，观察就绪接口与容器健康状态） ==
+[devenv] 已挂起 Redis
+[devenv] [obs] 挂起后首次 /api/readyz：HTTP 503，用时 2.033605s（单次观测）
+[devenv] [obs] 挂起后 api 在 21190 ms、worker 在 35052 ms 显示 unhealthy（轮询间隔 1 秒，单次观测）
+[devenv] 已恢复 Redis（挂起共 60744ms）
+[devenv] [obs] 恢复后 /api/readyz 在 30 ms 返回 200，api 在 1073 ms、worker 在 5251 ms 转回 healthy（单次观测）
+[devenv] [obs] api 与 worker 未重启：api 重启 0 次、启动于 2026-11-28T13:42:02.490072091Z；worker 重启 0 次、启动于 2026-11-28T13:52:02.597371025Z；
+[devenv] Redis 故障注入 health 通过
+[devenv] redis-fault-test health 全部通过
+[redis-fault] 模拟云模式已复位为 success，开通队列未处于暂停

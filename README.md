@@ -272,7 +272,8 @@ colima delete --profile qiyegd --data    # 彻底移除虚拟机及其中的数�
 | `fe:check` | 前端类型检查、限定范围的 lint、单测与构建 |
 | `e2e [参数]`、`e2e:cross` | 浏览器 E2E：默认只跑 Chromium，参数透传给 Playwright；`e2e:cross` 依次跑三个引擎。非 Chromium 引擎的截图写到不入库的 `e2e/test-results/evidence-<引擎>/` |
 | `crash-test [--with-browser]` | worker 崩溃恢复与任务丢失两个场景 |
-| `redis-fault-test [stop\|pause\|acl\|all\|reset]` | Redis 故障注入，默认 `all`；`reset` 用于脚本被强杀后的复位 |
+| `redis-fault-test [stop\|pause\|acl\|all\|health\|reset]` | Redis 故障注入，默认 `all`；`stop` 与 `pause` 另检查故障期间已注销的令牌拿不到成功响应；`health` 挂起 Redis 60 秒，观察 `/api/readyz` 与 api、worker 的容器健康状态及恢复；`reset` 用于脚本被强杀后的复位 |
+| `sigterm-test [graceful\|forced\|all\|reset]` | 开通进行中停止 worker：`graceful` 发送 SIGTERM，宽限期内完成关闭；`forced` 用 `docker stop -t 1` 强杀后重新拉起，靠租约过期与对账收敛；`reset` 用于脚本被强杀后的收尾 |
 | `multi-worker-test [轮数\|reset]` | 两个 worker 副本并存时的验证：对照组加 kill 组（默认 3 轮）；`reset` 用于脚本被强杀后的收尾 |
 | `help` | 全部子命令与可选的环境变量 |
 

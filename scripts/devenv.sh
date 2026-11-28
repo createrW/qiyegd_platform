@@ -222,6 +222,115 @@ crash_test() {
   log "crash-test 全部通过"
 }
 
+# worker SIGTERM 实验（计划 003 U12，KTD13）：宿主负责发信号、停止与启动 worker，dev 容器内的阶段脚本负责业务操作与断言
+SIGTERM_PHASES="cd /workspace/backend && pnpm exec tsx test/acceptance/sigterm-phases.ts"
+
+# 恢复 worker 的重启策略并确保它在运行，复位模拟云模式与开通队列（幂等）
+sigterm_restore() {
+  local cid status=0
+  cid="$(worker_container)"
+  if [ -n "$cid" ]; then
+    docker update --restart=unless-stopped "$cid" >/dev/null || status=1
+    if [ "$(docker inspect -f '{{.State.Running}}' "$cid")" != "true" ]; then "${COMPOSE[@]}" start worker >/dev/null || status=1; fi
+  fi
+  in_dev "$SIGTERM_PHASES reset" || {
+    log "模拟云模式或开通队列复位失败，请运行 scripts/devenv.sh sigterm-test reset"
+    status=1
+  }
+  return "$status"
+}
+
+sigterm_cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  sigterm_restore || status=1
+  exit "$status"
+}
+
+# 等 worker 容器停止，最多 $2 秒；输出从 $3（毫秒时间戳）起算的耗时，超时返回非零
+sigterm_wait_stopped() {
+  local cid="$1" limit="$2" since="$3"
+  for _ in $(seq 1 $((limit * 2))); do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$cid")" = "false" ]; then
+      echo $(($(now_ms) - since))
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# 从阶段输出中取出 KEY=VALUE 的值
+phase_value() { sed -n "s/^$1=//p" <<<"$2"; }
+
+# 场景一：开通进行中发送 SIGTERM。Nest 执行完关闭钩子后会向自身重发 SIGTERM，进程因信号结束，
+# tini 下退出码为 143（128+15）；被强杀才会是 137。断言 30 秒内结束、退出码 143、关闭日志与心跳键删除
+sigterm_graceful() {
+  local out ticket worker_id cid since started elapsed exit_code shutdown_log
+  log "== sigterm-test 场景一：开通进行中发送 SIGTERM =="
+  out="$(in_dev "$SIGTERM_PHASES prepare")" || die "prepare 失败：$out"
+  printf '%s\n' "$out"
+  ticket="$(phase_value TICKET_ID "$out")"
+  worker_id="$(phase_value WORKER_ID "$out")"
+  cid="$(worker_container)"
+  docker update --restart=no "$cid" >/dev/null
+  since="$(in_dev 'date -u +%Y-%m-%dT%H:%M:%SZ')"
+  started="$(now_ms)"
+  docker kill -s TERM "$cid" >/dev/null
+  elapsed="$(sigterm_wait_stopped "$cid" 30 "$started")" || die "worker 未在 30 秒内退出"
+  exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+  log "[obs] SIGTERM 后 ${elapsed}ms 退出，退出码 ${exit_code}（单次观测）"
+  [ "$exit_code" = 143 ] || die "期望退出码 143（执行完关闭钩子后因重发的 SIGTERM 结束），实际 ${exit_code}"
+  in_dev "$SIGTERM_PHASES assert-heartbeat-gone $worker_id"
+  shutdown_log="$(docker logs --since "$since" "$cid" 2>&1 | grep -E 'event=(reconcile\.stopped|attempt\.(failed|succeeded)|retry\.scheduled)' || true)"
+  printf '%s\n' "$shutdown_log" | sed 's/^/[sigterm][worker 日志] /'
+  grep -q 'event=reconcile.stopped' <<<"$shutdown_log" || die "worker 日志里没有 reconcile.stopped，关闭钩子未执行完"
+  log "worker 已重新启动：$(start_worker)"
+  in_dev "$SIGTERM_PHASES verify graceful $ticket"
+}
+
+# 场景二：docker stop -t 1，宽限期不足以等进行中的尝试结束，被强杀（退出码 137）；重新拉起后靠租约过期与对账收敛
+sigterm_forced() {
+  local out ticket worker_id cid started elapsed exit_code
+  log "== sigterm-test 场景二：docker stop -t 1（宽限不足被强杀）后重新拉起 =="
+  out="$(in_dev "$SIGTERM_PHASES prepare")" || die "prepare 失败：$out"
+  printf '%s\n' "$out"
+  ticket="$(phase_value TICKET_ID "$out")"
+  worker_id="$(phase_value WORKER_ID "$out")"
+  cid="$(worker_container)"
+  docker update --restart=no "$cid" >/dev/null
+  started="$(now_ms)"
+  docker stop -t 1 "$cid" >/dev/null
+  elapsed="$(sigterm_wait_stopped "$cid" 30 "$started")" || die "worker 未能停止"
+  exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+  log "[obs] docker stop -t 1 后 ${elapsed}ms 停止，退出码 ${exit_code}（单次观测）"
+  [ "$exit_code" = 137 ] || die "宽限 1 秒不足以等进行中的尝试结束，期望被强杀（退出码 137），实际 ${exit_code}"
+  in_dev "$SIGTERM_PHASES observe-heartbeat $worker_id"
+  log "worker 已重新启动：$(start_worker)"
+  in_dev "$SIGTERM_PHASES verify forced $ticket"
+}
+
+sigterm_test() {
+  local mode="${1:-all}"
+  case "$mode" in
+    reset)
+      sigterm_restore
+      return
+      ;;
+    graceful | forced | all) ;;
+    *) die "未知场景：${mode}（可选 graceful、forced、all、reset）" ;;
+  esac
+  app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
+  log "若本脚本被强杀（kill -9），请运行 scripts/devenv.sh sigterm-test reset 收尾"
+  "${COMPOSE[@]}" up -d api worker >/dev/null
+  trap sigterm_cleanup EXIT
+  trap 'exit 130' INT TERM
+  in_dev "$SIGTERM_PHASES assert-online"
+  if [ "$mode" != forced ]; then sigterm_graceful; in_dev "$SIGTERM_PHASES assert-online"; fi
+  if [ "$mode" != graceful ]; then sigterm_forced; fi
+  log "sigterm-test $mode 全部通过"
+}
+
 # Redis 故障注入（计划 002 U2/KTD6）：宿主负责注入与复位故障，dev 容器内的阶段脚本负责业务操作、观测与断言
 REDIS_FAULT_PHASES="cd /workspace/backend && pnpm exec tsx test/acceptance/redis-fault-phases.ts"
 # 注入 acl 故障前读出的 default 用户规则（含口令哈希），只保存在本进程内存中，不输出
@@ -352,6 +461,78 @@ redis_fault_round() {
   log "Redis 故障注入 $mode 通过"
 }
 
+container_health() { docker inspect -f '{{.State.Health.Status}}' "$1"; }
+
+# 从宿主机请求就绪接口：输出“HTTP 状态 用时秒数”，连不上时为“000 5”
+readyz_probe() { curl -s -o /dev/null -m 5 -w '%{http_code} %{time_total}' http://127.0.0.1:7001/api/readyz || printf '000 5'; }
+
+# 等 api 与 worker 都显示 healthy，最多 $1 秒
+wait_both_healthy() {
+  local api="$1" worker="$2" limit="$3" a w
+  for _ in $(seq 1 "$limit"); do
+    a="$(container_health "$api")"
+    w="$(container_health "$worker")"
+    [ "$a" = healthy ] && [ "$w" = healthy ] && return 0
+    sleep 1
+  done
+  log "等待超时：api=${a}，worker=${w}"
+  return 1
+}
+
+# health 模式（计划 003 U12，KTD12）：挂起 Redis 60 秒，从宿主机观察 /api/readyz 与两个容器的健康状态，恢复后再观察。
+# 判定：挂起后首次就绪检查 3 秒内返回 503；api 约 30 秒内 unhealthy（3 次失败，留 5 秒余量按 35 秒判）；
+# worker 50 秒内 unhealthy（心跳文件 30 秒未更新加两个检查周期，再留余量）；恢复后三者都在 30 秒内转回正常
+redis_fault_health() {
+  local api worker before after t0 t1 now code secs a w api_down="" worker_down="" ready_up="" api_up="" worker_up=""
+  api="$("${COMPOSE[@]}" ps -q api)"
+  worker="$(worker_container)"
+  log "== Redis 故障注入：health（挂起 60 秒，观察就绪接口与容器健康状态） =="
+  wait_both_healthy "$api" "$worker" 90 || die "注入前 api 与 worker 应都为 healthy"
+  before="$(service_restart_counts)"
+  redis_fault_inject pause
+  t0="$(now_ms)"
+  log "已挂起 Redis"
+  read -r code secs <<<"$(readyz_probe)"
+  log "[obs] 挂起后首次 /api/readyz：HTTP ${code}，用时 ${secs}s（单次观测）"
+  [ "$code" = 503 ] || die "挂起后 /api/readyz 应返回 503，实际 HTTP ${code}"
+  awk "BEGIN { exit !(${secs} < 3) }" || die "挂起后 /api/readyz 应在 3 秒内答复，实际 ${secs}s"
+  while :; do
+    now="$(now_ms)"
+    [ $((now - t0)) -ge 60000 ] && break
+    a="$(container_health "$api")"
+    w="$(container_health "$worker")"
+    [ -z "$api_down" ] && [ "$a" = unhealthy ] && api_down=$((now - t0))
+    [ -z "$worker_down" ] && [ "$w" = unhealthy ] && worker_down=$((now - t0))
+    sleep 1
+  done
+  log "[obs] 挂起后 api 在 ${api_down:-未出现} ms、worker 在 ${worker_down:-未出现} ms 显示 unhealthy（轮询间隔 1 秒，单次观测）"
+  [ -n "$api_down" ] && [ "$api_down" -le 35000 ] || die "api 应在约 30 秒内显示 unhealthy，实际 ${api_down:-未出现}"
+  [ -n "$worker_down" ] && [ "$worker_down" -le 50000 ] || die "worker 应在 50 秒内显示 unhealthy，实际 ${worker_down:-未出现}"
+  redis_fault_recover pause
+  t1="$(now_ms)"
+  log "已恢复 Redis（挂起共 $((t1 - t0))ms）"
+  while :; do
+    now="$(now_ms)"
+    [ -n "$ready_up" ] && [ -n "$api_up" ] && [ -n "$worker_up" ] && break
+    [ $((now - t1)) -ge 60000 ] && break
+    if [ -z "$ready_up" ]; then
+      read -r code secs <<<"$(readyz_probe)"
+      [ "$code" = 200 ] && ready_up=$(($(now_ms) - t1))
+    fi
+    [ -z "$api_up" ] && [ "$(container_health "$api")" = healthy ] && api_up=$((now - t1))
+    [ -z "$worker_up" ] && [ "$(container_health "$worker")" = healthy ] && worker_up=$((now - t1))
+    sleep 1
+  done
+  log "[obs] 恢复后 /api/readyz 在 ${ready_up:-未出现} ms 返回 200，api 在 ${api_up:-未出现} ms、worker 在 ${worker_up:-未出现} ms 转回 healthy（单次观测）"
+  for value in "$ready_up" "$api_up" "$worker_up"; do
+    [ -n "$value" ] && [ "$value" -le 30000 ] || die "恢复后就绪接口与两个容器都应在 30 秒内转回正常"
+  done
+  after="$(service_restart_counts)"
+  [ "$before" = "$after" ] || die "故障期间 api 或 worker 发生了重启：$before → $after"
+  log "[obs] api 与 worker 未重启：$after"
+  log "Redis 故障注入 health 通过"
+}
+
 redis_fault_test() {
   local mode="${1:-all}" m
   app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
@@ -360,8 +541,8 @@ redis_fault_test() {
       redis_fault_reset
       return
       ;;
-    stop | pause | acl | all) ;;
-    *) die "未知故障模式：${mode}（可选 stop、pause、acl、all、reset）" ;;
+    stop | pause | acl | all | health) ;;
+    *) die "未知故障模式：${mode}（可选 stop、pause、acl、all、health、reset）" ;;
   esac
   log "若本脚本被强杀（kill -9），请运行 scripts/devenv.sh redis-fault-test reset 手动复位"
   "${COMPOSE[@]}" up -d api worker >/dev/null
@@ -369,6 +550,8 @@ redis_fault_test() {
   trap 'exit 130' INT TERM
   if [ "$mode" = all ]; then
     for m in stop pause acl; do redis_fault_round "$m"; done
+  elif [ "$mode" = health ]; then
+    redis_fault_health
   else
     redis_fault_round "$mode"
   fi
@@ -538,8 +721,13 @@ usage() {
   acceptance    API 验收（针对运行中的 api + worker + 模拟云，串行）
   crash-test [--with-browser]
                 worker kill -9 崩溃恢复（AE8）与投递丢失（AE9）编排；--with-browser 同时运行浏览器观察用例
-  redis-fault-test [stop|pause|acl|all|reset]
-                Redis 停机 / 挂起 / 撤销脚本权限的故障注入（默认 all，退出前自动复位）；reset 用于脚本被强杀后的手动复位
+  redis-fault-test [stop|pause|acl|all|health|reset]
+                Redis 停机 / 挂起 / 撤销脚本权限的故障注入（默认 all，退出前自动复位）；stop 与 pause 另断言故障期间
+                已注销的令牌拿不到成功响应；health 挂起 Redis 60 秒，观察 /api/readyz 与 api、worker 的容器健康状态
+                及恢复（不在 all 中）；reset 用于脚本被强杀后的手动复位
+  sigterm-test [graceful|forced|all|reset]
+                开通进行中停止 worker：graceful 发送 SIGTERM，宽限期内完成关闭钩子；forced 用 docker stop -t 1
+                （宽限不足被强杀）后重新拉起，靠租约过期与对账收敛（默认 all，退出前自动复位）
   multi-worker-test [轮数|reset]
                 两个 worker 副本并存时的验证：对照组（任务丢失、租约竞争、并发审批），kill 组（默认 3 轮，依次落在三批任务上）
                 kill -9 持有执行中尝试的副本；没杀到执行中的尝试或超出时间上限时该次作废重来；退出前恢复为单副本；
@@ -607,6 +795,7 @@ case "$cmd" in
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
   crash-test) crash_test "$@" ;;
   redis-fault-test) redis_fault_test "$@" ;;
+  sigterm-test) sigterm_test "$@" ;;
   multi-worker-test) multi_worker_test "$@" ;;
   e2e) e2e_run "$@" ;;
   e2e:cross) e2e_cross "$@" ;;

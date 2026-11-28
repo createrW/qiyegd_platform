@@ -443,3 +443,37 @@
 - **与计划的差异**：
   - 计划文件清单外新增了 `ops/worker-snapshot.ts`（快照类型，worker 与 api 共用），并修改了 `queue/provision-queue.service.ts`（新增 `jobCounts`），沿用队列服务统一施加 Redis 等待上限的做法。
   - "员工被权限码拦截"由 API 验收在运行栈上验证。集成测试的测试模块不含上游 RBAC 守卫，在服务层员工同样得到 2004。
+
+## 13. SIGTERM、健康状态与注销令牌实验（U12）
+
+- **改动**：
+  - 新增 `backend/test/acceptance/sigterm-phases.ts` 与 `scripts/devenv.sh sigterm-test [graceful|forced|all|reset]`：
+    - 宿主机负责发信号、停止与启动 worker，dev 容器内的阶段脚本负责业务操作与断言；
+    - 实验前关闭 worker 的自动重启，退出时（含失败与中断）由 trap 恢复重启策略、拉起 worker，并复位模拟云模式与开通队列；
+    - `reset` 用于脚本被强杀后的收尾。
+  - `redis-fault-test` 的 stop 与 pause 两轮：注入前注销一个 `a_emp2` 的令牌，并在 Redis 正常时确认它已被拒绝；故障期间再用它请求工单列表，断言拿不到成功响应。用 `a_emp2` 是因为未开启多端登录时，注销会让该用户的其他会话一并失效。
+  - 新增 `redis-fault-test health`：挂起 Redis 60 秒，从宿主机每秒观察 `/api/readyz` 与两个容器的健康状态，恢复后再观察；前后核对 api 与 worker 没有重启。这一模式不在 `all` 中。
+  - README 命令行说明与 `devenv.sh` 帮助文字已同步。本单元没有改运行时代码。
+- **运行结果**（串行运行，开始时负载 3.1–4.1，峰值 5.0，没有重跑；摘录见 `2026-11-28-production-readiness-logs/u12-experiments.txt`）：
+  - covers AE11，场景一（graceful）：
+    - timeout 模式下第 1 次尝试进行中时 `docker kill -s TERM`，worker 4.9 秒后退出，退出码 143；
+    - 在线心跳键已删除；worker 日志依次出现 `reconcile.stopped state=idle`，以及进行中那次尝试在宽限期内结束时的 `attempt.failed errorCode=PROVIDER_TIMEOUT` 与 `retry.scheduled`；
+    - 重新拉起后第 2 次尝试拿到同一台实例；全程没有被中断的尝试，模拟云实例 1 台（`TIMEOUT_CREATED > EXISTING`）。
+  - covers AE11，场景二（forced）：
+    - `docker stop -t 1` 后 1.2 秒被强杀，退出码 137；
+    - 重新拉起后第 1 次尝试被标为 `INTERRUPTED`（`WORKER_INTERRUPTED`），第 2 次成功，实例 1 台；
+    - 从重启到观察到已开通 15.5 秒，主要是等租约过期（单次观测）。
+  - covers AE13：已注销的令牌在 Redis 正常时返回 1101（登录无效）；stop 与 pause 故障期间都在 15 秒客户端超时内没有拿到成功响应。stop、pause、acl 三轮的其余断言照常通过。
+  - covers AE9，health：
+    - 挂起后首次 `/api/readyz` 用时 2.03 秒返回 503；
+    - api 在 21.2 秒、worker 在 35.1 秒显示 unhealthy；判定上限分别为约 30 秒（按 35 秒判）与 50 秒；
+    - 恢复后 `/api/readyz` 30 毫秒返回 200，api 1.1 秒、worker 5.3 秒转回 healthy；
+    - 期间 api 与 worker 都没有重启。
+  - 结束后 `scripts/devenv.sh ps` 显示环境已复位：worker 恢复运行与重启策略，模拟云模式为 success，开通队列未暂停。
+  - 同时跑了项目自有目录 lint 门禁（112 个文件，0 问题）与后端单测（214 个通过）。
+- **与计划的差异**：计划写的是场景一 worker"以 0 退出"，实际退出码是 143。
+  - 原因：Nest 11.0.13 的 `enableShutdownHooks` 执行完各模块的关闭钩子后，会对自身重发同一个信号（`nest-application-context.js` 中的 `process.kill(process.pid, signal)`），进程因 SIGTERM 结束，tini 下退出码为 128+15。
+  - 改为断言：30 秒内结束、退出码 143 而不是 137（说明没有被强杀）、关闭日志与心跳键删除这两项可观察的结果都在。
+  - 不为凑 0 而改写 Nest 的信号处理。
+- **提交前检查拦下的一处写法**：仓库的提交前钩子检查出 `devenv.sh` 新增的一行日志里，`$a` 后面紧跟全角逗号，与 U10 栈健康脚本的问题同类。这一行只在等待健康超时时执行，本次实验没有走到；改为 `${a}` 后通过 `bash -n`，实验结果不受影响。
+- **观察，写入上线前置清单**：stop 故障期间，审批与 `/meta` 的 HTTP 500 响应把 ioredis 的错误原文（"Reached the max retries per request limit…"）原样返回给了客户端。这来自上游的全局异常过滤器，属于向客户端泄露内部错误细节；按约定不改上游文件。
