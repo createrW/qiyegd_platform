@@ -1,0 +1,4 @@
+event=attempt.failed ticketId=908 executionId=650 attemptNo=1 workerId=1fc59d2024fc:7:a00009 errorCode=PROVIDER_CONFIG httpStatus=401 durationMs=6 final=true src=ProvisionExecutorService
+event=round.failed ticketId=908 executionId=650 attemptNo=1 workerId=1fc59d2024fc:7:a00009 errorCode=PROVIDER_CONFIG httpStatus=401 roundNo=1 src=ProvisionExecutorService
+event=job.discarded ticketId=908 executionId=650 errorCode=PROVIDER_CONFIG httpStatus=401 src=ProvisionProcessor
+event=job.failed executionId=650 errorCode=PROVIDER_CONFIG attemptsMade=1 final=true jobId=exec-650 src=ProvisionProcessor

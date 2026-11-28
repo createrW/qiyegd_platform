@@ -1,4 +1,5 @@
 import { listAllowedActions, TicketAction } from '../domain/allowed-actions'
+import { roundLimitOf } from '../domain/retry-policy'
 import { TicketActor } from '../domain/ticket-scope'
 import { isTicketTerminal } from '../domain/ticket-state-machine'
 import { TicketApprovalEntity } from '../entities/ticket-approval.entity'
@@ -22,7 +23,10 @@ export interface TicketView {
   status: string
   version: number
   currentRound: number
+  /** 配置的轮次上限 */
   maxRounds: number
+  /** 有效轮次上限 = maxRounds + 工单的轮次额度（计划 003 KTD3）；重试资格与终态都按它判断 */
+  roundLimit: number
   instanceId: string | null
   instanceIp: string | null
   lastErrorCode: string | null
@@ -95,6 +99,7 @@ export interface TicketDetailView {
 }
 
 export function toTicketView(ticket: TicketEntity, actor: TicketActor, maxRounds: number): TicketView {
+  const roundLimit = roundLimitOf(maxRounds, ticket.roundCredit)
   return {
     id: ticket.id,
     applicantId: ticket.applicantId,
@@ -110,6 +115,7 @@ export function toTicketView(ticket: TicketEntity, actor: TicketActor, maxRounds
     version: ticket.version,
     currentRound: ticket.currentRound,
     maxRounds,
+    roundLimit,
     instanceId: ticket.instanceId,
     instanceIp: ticket.instanceIp,
     lastErrorCode: ticket.lastErrorCode,
@@ -118,7 +124,7 @@ export function toTicketView(ticket: TicketEntity, actor: TicketActor, maxRounds
     decidedAt: ticket.decidedAt,
     finishedAt: ticket.finishedAt,
     updatedAt: ticket.updatedAt,
-    terminal: isTicketTerminal(ticket.status, ticket.currentRound, maxRounds),
+    terminal: isTicketTerminal(ticket.status, ticket.currentRound, roundLimit),
     allowedActions: listAllowedActions(actor, ticket, maxRounds),
   }
 }

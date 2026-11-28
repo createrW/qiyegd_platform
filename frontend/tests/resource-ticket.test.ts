@@ -5,6 +5,7 @@ import {
   businessReaction,
   describeEvent,
   exportFailureMessage,
+  failureDescriptionOf,
   newClientRequestId,
   pollIntervalOf,
   sortEvents,
@@ -23,8 +24,12 @@ const ALL_STATUSES: TicketStatus[] = [
   'PROVISION_FAILED',
 ];
 
-function ticket(partial: Partial<TicketView>): Pick<TicketView, 'status' | 'currentRound' | 'maxRounds' | 'terminal'> {
-  return { status: 'PENDING_APPROVAL', currentRound: 0, maxRounds: 3, terminal: false, ...partial };
+function ticket(partial: Partial<TicketView>): Pick<TicketView, 'status' | 'currentRound' | 'roundLimit' | 'terminal'> {
+  return { status: 'PENDING_APPROVAL', currentRound: 0, roundLimit: 3, terminal: false, ...partial };
+}
+
+function failed(partial: Partial<TicketView>): Pick<TicketView, 'lastErrorCode' | 'lastErrorMessage' | 'currentRound' | 'roundLimit'> {
+  return { lastErrorCode: 'PROVIDER_UNAVAILABLE', lastErrorMessage: '开通接口暂不可用（HTTP 503）', currentRound: 1, roundLimit: 3, ...partial };
 }
 
 function event(id: number, eventType: string, createdAt = '2026-11-27T10:00:00.000Z'): EventView {
@@ -65,6 +70,26 @@ describe('资源工单前端逻辑（U11）', () => {
       expect(pollIntervalOf(ticket({ status, terminal: true }))).toBeNull();
   });
 
+  it('计划 003 KTD3：轮询按有效轮次上限判断，返还的额度让第 3 轮失败后仍保持刷新', () => {
+    expect(pollIntervalOf(ticket({ status: 'PROVISION_FAILED', currentRound: 3, roundLimit: 4 }))).toBe(10_000);
+    expect(pollIntervalOf(ticket({ status: 'PROVISION_FAILED', currentRound: 4, roundLimit: 4 }))).toBeNull();
+  });
+
+  it('计划 003 KTD3/KTD4：失败说明按有效上限给出还能否重试，配置类错误另外提示联系管理员', () => {
+    expect(failureDescriptionOf(failed({ currentRound: 1, roundLimit: 3 }))).toBe(
+      '开通接口暂不可用（HTTP 503） 可点击“重试开通”发起第 2 轮（最多 3 轮）。',
+    );
+    expect(failureDescriptionOf(failed({ currentRound: 3, roundLimit: 3 }))).toBe(
+      '开通接口暂不可用（HTTP 503） 已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。',
+    );
+    // 额度为 1：第 3 轮之后仍可重试，上限显示为 4
+    expect(failureDescriptionOf(failed({ currentRound: 3, roundLimit: 4 }))).toContain('发起第 4 轮（最多 4 轮）');
+    expect(
+      failureDescriptionOf(failed({ lastErrorCode: 'PROVIDER_CONFIG', lastErrorMessage: '开通接口返回配置类错误（HTTP 401）', currentRound: 1, roundLimit: 4 })),
+    ).toBe('开通接口返回配置类错误（HTTP 401） 云平台配置有误，请联系管理员；本轮不计入重试次数。 可点击“重试开通”发起第 2 轮（最多 4 轮）。');
+    expect(failureDescriptionOf(failed({ lastErrorMessage: null, currentRound: 2, roundLimit: 3 }))).toBe('可点击“重试开通”发起第 3 轮（最多 3 轮）。');
+  });
+
   it('allowedActions 到按钮：无 RETRY 时不显示重试；有 COPY 时显示复制再申请；顺序按页面定义', () => {
     expect(visibleActions(['EDIT', 'WITHDRAW'], 'mine')).toEqual(['EDIT', 'WITHDRAW']);
     expect(visibleActions(['EDIT', 'WITHDRAW'], 'mine')).not.toContain('RETRY');
@@ -85,6 +110,23 @@ describe('资源工单前端逻辑（U11）', () => {
   it('失败事件的说明包含错误码与错误信息', () => {
     const failed = { ...event(1, 'ATTEMPT_FAILED'), detail: { errorCode: 'PROVIDER_TIMEOUT', errorMessage: '调用开通接口超时（5000ms）' } };
     expect(describeEvent(failed)).toBe('PROVIDER_TIMEOUT：调用开通接口超时（5000ms）');
+  });
+
+  it('计划 003 KTD4：配置类错误结束的轮次在时间线上注明不计入重试次数，计入上限的轮次不加注', () => {
+    const configFailed = {
+      ...event(2, 'EXECUTION_FAILED'),
+      detail: { errorCode: 'PROVIDER_CONFIG', errorMessage: '开通接口返回配置类错误（HTTP 401）', countsTowardLimit: false, httpStatus: 401 },
+    };
+    expect(describeEvent(configFailed)).toBe('PROVIDER_CONFIG：开通接口返回配置类错误（HTTP 401）（本轮不计入重试次数）');
+
+    const counted = {
+      ...event(3, 'EXECUTION_FAILED'),
+      detail: { errorCode: 'PROVIDER_UNAVAILABLE', errorMessage: '开通接口暂不可用（HTTP 503）', countsTowardLimit: true, httpStatus: 503 },
+    };
+    expect(describeEvent(counted)).toBe('PROVIDER_UNAVAILABLE：开通接口暂不可用（HTTP 503）');
+    // 计划 003 之前写入的事件没有 countsTowardLimit，同样不加注
+    const legacy = { ...event(4, 'EXECUTION_FAILED'), detail: { errorCode: 'PROVIDER_UNAVAILABLE', errorMessage: '开通接口暂不可用（HTTP 503）' } };
+    expect(describeEvent(legacy)).toBe('PROVIDER_UNAVAILABLE：开通接口暂不可用（HTTP 503）');
   });
 
   it('导出响应判定：text/csv 视为文件；JSON 的 2009 返回“缩小筛选范围”提示且不保存', async () => {

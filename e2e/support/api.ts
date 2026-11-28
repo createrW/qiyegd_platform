@@ -61,7 +61,7 @@ export function ticketBody(purpose: string, overrides: Record<string, unknown> =
 }
 
 /** 经管理员调用上游“参数配置”接口切换模拟云模式 */
-export async function setMockMode(admin: Api, mode: 'success' | 'fail' | 'timeout' | 'flaky'): Promise<void> {
+export async function setMockMode(admin: Api, mode: 'success' | 'fail' | 'timeout' | 'flaky' | 'unauthorized' | 'unprocessable'): Promise<void> {
   const list = await admin.get<{ items: any[] }>('/system/param-config?page=1&pageSize=100')
   const row = list.data.items.find(item => item.key === 'res_mock_cloud_mode')
   if (!row)

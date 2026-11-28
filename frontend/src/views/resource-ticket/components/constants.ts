@@ -137,7 +137,7 @@ export const POLL_PROVISIONING_MS = 2000;
 export const POLL_IDLE_MS = 10_000;
 
 export function pollIntervalOf(
-  ticket: Pick<TicketView, 'status' | 'currentRound' | 'maxRounds' | 'terminal'>,
+  ticket: Pick<TicketView, 'status' | 'currentRound' | 'roundLimit' | 'terminal'>,
 ): number | null {
   if (ticket.terminal) return null;
   switch (ticket.status) {
@@ -146,10 +146,28 @@ export function pollIntervalOf(
     case 'PENDING_APPROVAL':
       return POLL_IDLE_MS;
     case 'PROVISION_FAILED':
-      return ticket.currentRound < ticket.maxRounds ? POLL_IDLE_MS : null;
+      return ticket.currentRound < ticket.roundLimit ? POLL_IDLE_MS : null;
     default:
       return null;
   }
+}
+
+/** 云厂商的配置类错误（HTTP 400/401/403/422）：立即失败，本轮不计入轮次上限（计划 003 KTD4） */
+export const PROVIDER_CONFIG_ERROR = 'PROVIDER_CONFIG';
+
+/** 开通失败时详情页的说明：失败原因、配置类错误的引导与还能否重试，轮次上限一律用有效上限 */
+export function failureDescriptionOf(
+  ticket: Pick<TicketView, 'lastErrorCode' | 'lastErrorMessage' | 'currentRound' | 'roundLimit'>,
+): string {
+  const configHint =
+    ticket.lastErrorCode === PROVIDER_CONFIG_ERROR
+      ? '云平台配置有误，请联系管理员；本轮不计入重试次数。'
+      : '';
+  const retryHint =
+    ticket.currentRound < ticket.roundLimit
+      ? `可点击“重试开通”发起第 ${ticket.currentRound + 1} 轮（最多 ${ticket.roundLimit} 轮）。`
+      : '已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。';
+  return [ticket.lastErrorMessage ?? '', configHint, retryHint].filter(Boolean).join(' ');
 }
 
 /** 瞬时错误的退避重试：最多 3 次，之后暂停自动刷新 */
@@ -292,8 +310,12 @@ export function describeEvent(event: EventView): string {
   const detail = (event.detail ?? {}) as Record<string, any>;
   switch (event.eventType) {
     case 'ATTEMPT_FAILED':
-    case 'EXECUTION_FAILED':
       return [detail.errorCode, detail.errorMessage].filter(Boolean).join('：');
+    case 'EXECUTION_FAILED': {
+      const reason = [detail.errorCode, detail.errorMessage].filter(Boolean).join('：');
+      // 计划 003 KTD4：配置类错误的轮次已返还额度，时间线上注明，避免申请人误以为用掉了一次重试机会
+      return detail.countsTowardLimit === false ? `${reason}（本轮不计入重试次数）` : reason;
+    }
     case 'ENQUEUE_FAILED':
       return detail.message ? `原因：${detail.message}` : '';
     case 'ATTEMPT_STARTED':

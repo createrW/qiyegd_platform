@@ -37,7 +37,10 @@ export interface TicketView {
   status: TicketStatus;
   version: number;
   currentRound: number;
+  /** 配置的轮次上限（含义不变） */
   maxRounds: number;
+  /** 有效轮次上限：配置的轮次上限加上配置类错误返还与管理员重置得到的额度；判断还能否重试一律用它 */
+  roundLimit: number;
   instanceId: string | null;
   instanceIp: string | null;
   lastErrorCode: string | null;

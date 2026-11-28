@@ -520,6 +520,21 @@ describe('工单命令（U5）', () => {
       expect(queue.enqueue).not.toHaveBeenCalled()
     })
 
+    it('计划 003 KTD3：第 3 轮失败、有 1 轮额度时可重试到第 4 轮，视图给出有效上限；第 4 轮失败后返回 2006', async () => {
+      const aEmp1 = await actorOf(USERS.aEmp1)
+      const credited = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISION_FAILED, currentRound: 3, roundCredit: 1 })
+
+      // 资格预检之外，条件更新的 WHERE 也必须按 3 + round_credit 判断，否则这里会影响 0 行而返回 2006
+      const view = await commands.retry(aEmp1, credited, { expectedRound: 3 })
+      expect(view).toMatchObject({ status: TicketStatus.PROVISIONING, currentRound: 4, maxRounds: 3, roundLimit: 4, terminal: false })
+      expect(await ticketRow(credited)).toMatchObject({ current_round: 4, round_credit: 1 })
+      expect((await executions(credited)).map(row => row.round_no)).toEqual([4])
+
+      const usedUp = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISION_FAILED, currentRound: 4, roundCredit: 1 })
+      expect(await codeOf(commands.retry(aEmp1, usedUp, { expectedRound: 4 }))).toBe(RETRY_LIMIT)
+      expect(await executions(usedUp)).toHaveLength(0)
+    })
+
     it('同部门主管可以重试本部门员工的失败工单', async () => {
       const id = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISION_FAILED, currentRound: 1 })
       const aMgr = await actorOf(USERS.aMgr)

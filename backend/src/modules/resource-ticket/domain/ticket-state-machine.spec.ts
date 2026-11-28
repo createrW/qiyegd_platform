@@ -1,3 +1,4 @@
+import { roundLimitOf } from './retry-policy'
 import {
   canTransitionExecution,
   isTicketTerminal,
@@ -42,6 +43,14 @@ describe('工单状态机', () => {
     expect(isTicketTerminal(TicketStatus.PROVISION_FAILED, 2, 3)).toBe(false)
     expect(isTicketTerminal(TicketStatus.PROVISION_FAILED, 3, 3)).toBe(true)
     expect(isTicketTerminal(TicketStatus.PENDING_APPROVAL, 0, 3)).toBe(false)
+  })
+
+  it('计划 003 KTD3：终态按有效上限判断——第 3 轮失败、有 1 轮额度时不是终态，第 4 轮失败才是', () => {
+    expect(isTicketTerminal(TicketStatus.PROVISION_FAILED, 3, roundLimitOf(3, 1))).toBe(false)
+    expect(isTicketTerminal(TicketStatus.PROVISION_FAILED, 3, roundLimitOf(3, 0))).toBe(true)
+    expect(isTicketTerminal(TicketStatus.PROVISION_FAILED, 4, roundLimitOf(3, 1))).toBe(true)
+    // 额度只影响开通失败；已开通始终是终态
+    expect(isTicketTerminal(TicketStatus.PROVISIONED, 1, roundLimitOf(3, 1))).toBe(true)
   })
 })
 

@@ -125,6 +125,29 @@ describe('模拟云接口（U8）', () => {
     expect(await outcomes('ticket-3')).toEqual(['FAILED'])
   })
 
+  it.each([
+    ['unauthorized', 401, 'CREDENTIALS_INVALID'],
+    ['unprocessable', 422, 'INVALID_PARAMETER'],
+  ])('计划 003 KTD4：%s 模式返回 HTTP %i 与错误码 %s，不产生实例行；请求日志记为 FAILED 并带实际状态码', async (mode, status, code) => {
+    await setMode(mode)
+    const key = `ticket-${mode}`
+    const response = await post(key)
+    expect(response.status).toBe(status)
+    expect(response.data).toEqual({ error: { code, message: expect.stringContaining(mode) } })
+    expect(await instances(key)).toHaveLength(0)
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT mode, outcome, http_status FROM mock_cloud_request WHERE idempotency_key = ?', [key])
+    expect(rows).toEqual([{ mode, outcome: 'FAILED', http_status: status }])
+  })
+
+  it('计划 003 KTD4：同一键的实例已存在时，配置类错误模式也直接返回这台实例（幂等优先于模式）', async () => {
+    const created = await post('ticket-config-existing')
+    await setMode('unauthorized')
+    const replay = await post('ticket-config-existing')
+    expect(replay.status).toBe(200)
+    expect(replay.data).toMatchObject({ instanceId: created.data.instanceId, existing: true })
+    expect(await outcomes('ticket-config-existing')).toEqual(['CREATED', 'EXISTING'])
+  })
+
   it('flaky 模式同一个键前 2 次返回 503，第 3 次成功', async () => {
     await setMode('flaky')
     const statuses = []

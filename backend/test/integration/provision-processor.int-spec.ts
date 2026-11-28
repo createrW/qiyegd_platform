@@ -16,7 +16,7 @@ import { EntityManager } from 'typeorm'
 import { AttemptStatus, ExecutionStatus, TicketEventType, TicketStatus } from '~/modules/resource-ticket/domain/ticket-status'
 import { provisionQueueOptions } from '~/modules/resource-ticket/queue/provision-queue.module'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '~/modules/resource-ticket/resource-ticket.config'
-import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData, WORKER_ID } from '~/modules/resource-ticket/resource-ticket.constants'
+import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData, provisionJobId, WORKER_ID } from '~/modules/resource-ticket/resource-ticket.constants'
 import { TicketEventService } from '~/modules/resource-ticket/services/ticket-event.service'
 import {
   CloudProvider,
@@ -75,6 +75,22 @@ class FailOnceProvider extends CloudProvider {
     if (this.calls === 1)
       throw new ProviderError(ProviderErrorCode.UNAVAILABLE, '模拟一次 503')
     return { instanceId: 'i-00000000000000aa', privateIp: '10.0.0.8', existing: false }
+  }
+}
+
+/** 调用进入后挂起，放行后以配置类错误（HTTP 401）失败：用来在调用期间改动工单 */
+class GatedConfigFailureProvider extends CloudProvider {
+  readonly entered = deferred<ProvisionRequest>()
+  private readonly gate = deferred<void>()
+
+  async createInstance(request: ProvisionRequest): Promise<ProvisionedInstance> {
+    this.entered.resolve(request)
+    await this.gate.promise
+    throw new ProviderError(ProviderErrorCode.CONFIG, '开通接口返回配置类错误（HTTP 401）', 401)
+  }
+
+  release(): void {
+    this.gate.resolve()
   }
 }
 
@@ -138,6 +154,11 @@ describe('开通执行服务（U9）', () => {
     const remaining = await retryRemainingInDb(executionId)
     expect(remaining).toBeGreaterThan(delayMs - 1000)
     expect(remaining).toBeLessThanOrEqual(delayMs)
+  }
+
+  async function eventDetails(ticketId: number, eventType: TicketEventType): Promise<Record<string, unknown>[]> {
+    const [rows] = await conn.query<mysql.RowDataPacket[]>('SELECT detail FROM res_ticket_event WHERE ticket_id = ? AND event_type = ? ORDER BY id', [ticketId, eventType])
+    return rows.map(row => row.detail)
   }
 
   async function retryScheduledDetails(ticketId: number): Promise<{ nextRetryAt: string, delayMs: number }[]> {
@@ -248,6 +269,11 @@ describe('开通执行服务（U9）', () => {
     const ticket = await ticketRow(ticketId)
     expect(ticket).toMatchObject({ status: TicketStatus.PROVISION_FAILED, last_error_code: ProviderErrorCode.UNAVAILABLE })
     expect(ticket.last_error_message).toContain('503')
+    // 计划 003 KTD4（covers AE2）：可重试的失败仍计入轮次上限，不返还额度
+    expect(ticket.round_credit).toBe(0)
+    expect(await eventDetails(ticketId, TicketEventType.EXECUTION_FAILED)).toEqual([
+      expect.objectContaining({ failedAttempts: 3, errorCode: ProviderErrorCode.UNAVAILABLE, countsTowardLimit: true, httpStatus: 503 }),
+    ])
 
     const rows = await attempts(executionId)
     expect(rows.map(row => [row.attempt_no, row.status, row.error_code])).toEqual([
@@ -384,8 +410,18 @@ describe('开通执行服务（U9）', () => {
       return new CloudProviderClient({ ...cfg, mockCloud: { ...cfg.mockCloud, ...overrides } })
     }
 
+    it('计划 003 KTD4：mock 返回 401（令牌错误）归为配置类错误，本轮第 1 次尝试即最终失败并返还 1 轮额度', async () => {
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const error = await failureOf(executorWith(clientWith({ token: 'x'.repeat(40) }), WORKER).execute({ executionId, ...JOB }))
+
+      expect(error).toMatchObject({ code: ProviderErrorCode.CONFIG, final: true, retryable: false, httpStatus: 401, ticketId })
+      const [attempt] = await attempts(executionId)
+      expect(attempt).toMatchObject({ status: AttemptStatus.FAILED, error_code: ProviderErrorCode.CONFIG, provider_instance_id: null })
+      expect(attempt.error_message).toContain('401')
+      expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISION_FAILED, last_error_code: ProviderErrorCode.CONFIG, round_credit: 1 })
+    })
+
     it.each([
-      ['mock 返回 401（令牌错误）', { token: 'x'.repeat(40) }, ProviderErrorCode.REJECTED, '401'],
       ['200 响应缺少实例字段', 'stub', ProviderErrorCode.REJECTED, '缺少实例字段'],
       ['连接被拒绝', { baseUrl: 'http://127.0.0.1:1' }, ProviderErrorCode.UNAVAILABLE, '连接失败'],
     ])('%s 时尝试记为对应错误码的失败，不会被当成成功', async (_label, overrides, code, messagePart) => {
@@ -517,6 +553,70 @@ describe('开通执行服务（U9）', () => {
     expect(await eventTypes(ticketId)).toEqual([TicketEventType.ATTEMPT_STARTED, TicketEventType.ATTEMPT_SUCCEEDED, TicketEventType.PROVISIONED])
   })
 
+  describe('配置类错误立即失败且不计轮次（计划 003 U6）', () => {
+    it.each([
+      ['unauthorized', 401],
+      ['unprocessable', 422],
+    ] as const)('covers AE1：模拟云 %s 模式（HTTP %i）只产生 1 次尝试；轮次与工单失败，round_credit 加 1，失败事件注明不计入上限', async (mode, httpStatus) => {
+      await setMockMode(conn, mode)
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const before = await ticketRow(ticketId)
+
+      const error = await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+
+      expect(error).toMatchObject({ code: ProviderErrorCode.CONFIG, final: true, retryable: false, httpStatus, ticketId })
+      expect((await attempts(executionId)).map(row => [row.attempt_no, row.status, row.error_code])).toEqual([[1, AttemptStatus.FAILED, ProviderErrorCode.CONFIG]])
+      expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.FAILED, failed_attempts: 1, next_retry_at: null, lease_owner: null })
+      expect(await ticketRow(ticketId)).toMatchObject({
+        status: TicketStatus.PROVISION_FAILED,
+        last_error_code: ProviderErrorCode.CONFIG,
+        current_round: before.current_round,
+        round_credit: before.round_credit + 1,
+        version: before.version + 1,
+      })
+      // 没有 RETRY_SCHEDULED：配置类错误不进入退避重试
+      expect(await eventTypes(ticketId)).toEqual([TicketEventType.ATTEMPT_STARTED, TicketEventType.ATTEMPT_FAILED, TicketEventType.EXECUTION_FAILED])
+      expect(await eventDetails(ticketId, TicketEventType.EXECUTION_FAILED)).toEqual([
+        expect.objectContaining({ failedAttempts: 1, maxAttempts: 3, errorCode: ProviderErrorCode.CONFIG, countsTowardLimit: false, httpStatus }),
+      ])
+      expect(await outcomes(ticketId)).toEqual(['FAILED'])
+    })
+
+    it('同一轮先 503 后 401：第二次尝试即最终失败，failedAttempts=2，同样返还 1 轮额度', async () => {
+      await setMockMode(conn, 'fail')
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const first = await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+      expect(first).toMatchObject({ code: ProviderErrorCode.UNAVAILABLE, final: false, retryable: true, httpStatus: 503 })
+
+      await setMockMode(conn, 'unauthorized')
+      const second = await failureOf(executor.execute({ executionId, attemptsMade: 1, attempts: 3 }))
+      expect(second).toMatchObject({ code: ProviderErrorCode.CONFIG, final: true, retryable: false, httpStatus: 401 })
+
+      expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.FAILED, failed_attempts: 2, next_retry_at: null })
+      expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISION_FAILED, last_error_code: ProviderErrorCode.CONFIG, round_credit: 1 })
+      expect(await eventDetails(ticketId, TicketEventType.EXECUTION_FAILED)).toEqual([
+        expect.objectContaining({ failedAttempts: 2, countsTowardLimit: false, httpStatus: 401 }),
+      ])
+      expect(await outcomes(ticketId)).toEqual(['FAILED', 'FAILED'])
+    })
+
+    it('调用期间工单已不在本轮开通中：配置类错误只结束轮次，工单不变，也不返还额度', async () => {
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const gated = new GatedConfigFailureProvider()
+      const run = executorWith(gated, WORKER).execute({ executionId, ...JOB })
+      await gated.entered.promise
+      // 构造工单行已不指向本轮的状态：执行服务的工单更新以 current_execution_id 为条件，应影响 0 行
+      await conn.query('UPDATE res_ticket SET current_execution_id = NULL WHERE id = ?', [ticketId])
+      gated.release()
+
+      const error = await failureOf(run)
+      expect(error).toMatchObject({ code: ProviderErrorCode.CONFIG, final: true })
+      expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.FAILED, failed_attempts: 1 })
+      expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, round_credit: 0 })
+      expect(await eventDetails(ticketId, TicketEventType.EXECUTION_FAILED)).toEqual([expect.objectContaining({ countsTowardLimit: false })])
+    })
+  })
+
   describe('结构化日志（计划 003 U3）', () => {
     let lines: string[]
 
@@ -606,6 +706,53 @@ describe('开通执行服务（U9）', () => {
 
         expect(structured('ProvisionProcessor').filter(line => line.startsWith('event=job.failed '))).toEqual([
           'event=job.failed executionId=9001 errorCode=PROVIDER_UNAVAILABLE attemptsMade=1 final=true jobId=exec-9001 src=ProvisionProcessor',
+        ])
+      }
+      finally {
+        await queue.obliterate({ force: true })
+        await ref.close()
+      }
+    })
+
+    it('计划 003 KTD4（covers AE1）：真实 bull 下配置类错误的 job 被丢弃——只处理 1 次即进入 failed、不再退避重试，留下一条带 ticketId 的 job.discarded', async () => {
+      await setMockMode(conn, 'unauthorized')
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const queueConfig = testConfig({ queuePrefix: `${TEST_QUEUE_PREFIX}-u6` })
+      const ref = await Test.createTestingModule({
+        imports: [BullModule.registerQueue({ name: PROVISION_QUEUE, ...provisionQueueOptions(testRedisOptions(), queueConfig) })],
+        providers: [ProvisionProcessor, { provide: ProvisionExecutorService, useValue: executor }],
+      }).compile()
+      await ref.init()
+      const queue = ref.get<Queue<ProvisionJobData>>(getQueueToken(PROVISION_QUEUE))
+      const jobId = provisionJobId(executionId)
+      /** 等 job 离开 active：被丢弃时为 failed；若仍会重试则为 delayed */
+      const settledState = async () => {
+        const deadline = Date.now() + 5000
+        let state = await (await queue.getJob(jobId)).getState()
+        while (state === 'active' && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 50))
+          state = await (await queue.getJob(jobId)).getState()
+        }
+        return state
+      }
+      try {
+        await queue.obliterate({ force: true })
+        const failed = new Promise<void>(resolve => queue.once('failed', () => resolve()))
+        // 退避只有 200ms：job 若没被丢弃，bull 很快就会安排第二次处理
+        await queue.add(PROVISION_JOB, { executionId }, { jobId, attempts: 3, backoff: { type: 'fixed', delay: 200 } })
+        await failed
+
+        expect(await settledState()).toBe('failed')
+        expect((await queue.getJob(jobId)).attemptsMade).toBe(1)
+        // 等过退避时长再确认一次：仍只有 1 次尝试、1 次云厂商调用
+        await new Promise(resolve => setTimeout(resolve, 600))
+        expect(await settledState()).toBe('failed')
+        expect(await attempts(executionId)).toHaveLength(1)
+        expect(await outcomes(ticketId)).toEqual(['FAILED'])
+        expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISION_FAILED, round_credit: 1 })
+
+        expect(structured('ProvisionProcessor').filter(line => line.startsWith('event=job.discarded '))).toEqual([
+          `event=job.discarded ticketId=${ticketId} executionId=${executionId} errorCode=PROVIDER_CONFIG httpStatus=401 src=ProvisionProcessor`,
         ])
       }
       finally {

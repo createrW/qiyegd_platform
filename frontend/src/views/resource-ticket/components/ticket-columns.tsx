@@ -110,7 +110,7 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
       width: 80,
       hideInSearch: true,
       customRender: ({ record }) =>
-        record.currentRound ? `${record.currentRound}/${record.maxRounds}` : '-',
+        record.currentRound ? `${record.currentRound}/${record.roundLimit}` : '-',
     },
     {
       title: '最近错误',

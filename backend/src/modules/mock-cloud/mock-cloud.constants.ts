@@ -10,6 +10,10 @@ export enum MockCloudMode {
   FAIL = 'fail',
   TIMEOUT = 'timeout',
   FLAKY = 'flaky',
+  /** 云厂商凭据失效：返回 401，worker 按配置类错误处理（计划 003 KTD4） */
+  UNAUTHORIZED = 'unauthorized',
+  /** 请求参数被云厂商判为非法：返回 422，同样是配置类错误 */
+  UNPROCESSABLE = 'unprocessable',
 }
 
 export enum MockCloudOutcome {

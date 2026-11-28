@@ -38,11 +38,14 @@ export function transitionTarget(transition: TicketTransition): TicketStatus {
 
 const ALWAYS_TERMINAL = new Set<TicketStatus>([TicketStatus.REJECTED, TicketStatus.WITHDRAWN, TicketStatus.PROVISIONED])
 
-/** 终态：驳回、撤回、已开通；开通失败在轮次达到上限后也不再变化 */
-export function isTicketTerminal(status: TicketStatus, currentRound: number, maxRounds: number): boolean {
+/**
+ * 终态：驳回、撤回、已开通；开通失败在轮次达到有效上限后也不再自行变化（计划 003 KTD3）。
+ * 管理员重置轮次可以让这样的工单重新可重试，前端据此在重置后恢复刷新。
+ */
+export function isTicketTerminal(status: TicketStatus, currentRound: number, roundLimit: number): boolean {
   if (ALWAYS_TERMINAL.has(status))
     return true
-  return status === TicketStatus.PROVISION_FAILED && currentRound >= maxRounds
+  return status === TicketStatus.PROVISION_FAILED && currentRound >= roundLimit
 }
 
 const EXECUTION_TRANSITIONS: Record<ExecutionStatus, ExecutionStatus[]> = {

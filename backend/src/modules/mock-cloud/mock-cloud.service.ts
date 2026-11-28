@@ -52,7 +52,7 @@ function toBody(instance: MockCloudInstanceEntity, existing: boolean): MockInsta
 
 /**
  * 模拟云厂商（KTD10）：幂等键已存在时直接返回同一实例（不受模式影响）；否则按参数配置的模式
- * success / fail / timeout / flaky 处理。实例只在成功时落行，并发插入撞唯一键时回读。
+ * success / fail / timeout / flaky / unauthorized / unprocessable 处理。实例只在成功时落行，并发插入撞唯一键时回读。
  * 每次请求写一条请求日志，供测试与排障断言调用次数。
  */
 @Injectable()
@@ -87,6 +87,10 @@ export class MockCloudService {
         // 模拟“客户端已超时放弃、服务端仍完成开通”：延迟超过调用方超时后照常创建
         await sleep(this.settings.timeoutDelayMs)
         return this.create(dto, mode, MockCloudOutcome.TIMEOUT_CREATED, startedAt)
+      case MockCloudMode.UNAUTHORIZED:
+        return this.respondError(dto, mode, 401, { code: 'CREDENTIALS_INVALID', message: '模拟云：调用凭据无效或已过期（mode=unauthorized）' }, startedAt)
+      case MockCloudMode.UNPROCESSABLE:
+        return this.respondError(dto, mode, 422, { code: 'INVALID_PARAMETER', message: '模拟云：规格与镜像的组合不被接受（mode=unprocessable）' }, startedAt)
       default:
         return this.create(dto, mode, MockCloudOutcome.CREATED, startedAt)
     }
@@ -130,8 +134,12 @@ export class MockCloudService {
   }
 
   private async fail(dto: CreateInstanceDto, mode: MockCloudMode, startedAt: number): Promise<MockCloudResult> {
-    const body: MockErrorBody = { error: { code: 'CAPACITY_UNAVAILABLE', message: `模拟云：资源池容量不足（mode=${mode}）` } }
-    return this.finish(dto, mode, MockCloudOutcome.FAILED, { httpStatus: 503, body }, startedAt)
+    return this.respondError(dto, mode, 503, { code: 'CAPACITY_UNAVAILABLE', message: `模拟云：资源池容量不足（mode=${mode}）` }, startedAt)
+  }
+
+  /** 失败响应：不落实例行，请求日志记为 FAILED 并带实际的 HTTP 状态 */
+  private async respondError(dto: CreateInstanceDto, mode: MockCloudMode, httpStatus: number, error: MockErrorBody['error'], startedAt: number): Promise<MockCloudResult> {
+    return this.finish(dto, mode, MockCloudOutcome.FAILED, { httpStatus, body: { error } }, startedAt)
   }
 
   private async finish(dto: CreateInstanceDto, mode: MockCloudMode, outcome: MockCloudOutcome, result: MockCloudResult, startedAt: number): Promise<MockCloudResult> {

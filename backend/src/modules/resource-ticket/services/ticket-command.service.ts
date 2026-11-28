@@ -8,6 +8,7 @@ import { ErrorEnum } from '~/constants/error-code.constant'
 
 import { Decision, evaluateAction, evaluateSubmit, TicketAction } from '../domain/allowed-actions'
 import { ticketPayloadHash } from '../domain/request-hash'
+import { roundLimitOf } from '../domain/retry-policy'
 import { TicketActor } from '../domain/ticket-scope'
 import { TicketTransition, transitionSource, transitionTarget } from '../domain/ticket-state-machine'
 import {
@@ -244,7 +245,8 @@ export class TicketCommandService {
 
   /**
    * 带条件的状态迁移：状态必须在迁移表允许的起始集合内；给定 expectedVersion 时版本必须一致；
-   * 重试另需当前轮次等于页面看到的轮次且小于上限。影响 0 行即回滚并给出具体原因。
+   * 重试另需当前轮次等于页面看到的轮次且小于有效上限（配置上限 + 本行的 round_credit，计划 003 KTD3）。
+   * 影响 0 行即回滚并给出具体原因。
    */
   private async transitionTicket(
     manager: EntityManager,
@@ -264,7 +266,7 @@ export class TicketCommandService {
       qb.andWhere('version = :expectedVersion', { expectedVersion })
     if (expectedRound !== undefined) {
       qb.andWhere('current_round = :expectedRound', { expectedRound })
-        .andWhere('current_round < :maxRounds', { maxRounds: this.config.maxRounds })
+        .andWhere('current_round < :maxRounds + round_credit', { maxRounds: this.config.maxRounds })
     }
     const result = await qb.execute()
     if (result.affected !== 1)
@@ -287,7 +289,7 @@ export class TicketCommandService {
       return new BusinessException(ErrorEnum.TICKET_NOT_FOUND)
     if (!transitionSource(transition).includes(current.status))
       return new BusinessException(ErrorEnum.TICKET_STATE_CONFLICT)
-    if (transition === TicketTransition.RETRY && current.currentRound >= this.config.maxRounds)
+    if (transition === TicketTransition.RETRY && current.currentRound >= roundLimitOf(this.config.maxRounds, current.roundCredit))
       return new BusinessException(ErrorEnum.TICKET_RETRY_LIMIT_REACHED)
     if (expectedVersion !== null && current.version !== expectedVersion)
       return new BusinessException(ErrorEnum.TICKET_VERSION_CONFLICT)

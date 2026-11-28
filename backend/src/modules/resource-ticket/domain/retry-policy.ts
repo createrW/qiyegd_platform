@@ -23,7 +23,15 @@ export function remainingAutoAttempts(maxAttempts: number, failedAttempts: numbe
   return Math.max(0, maxAttempts - failedAttempts)
 }
 
-/** 总轮次 = 首轮 + 手动重试轮次 */
-export function canManualRetry(currentRound: number, maxRounds: number): boolean {
-  return currentRound < maxRounds
+/**
+ * 有效轮次上限（计划 003 KTD3）：配置的轮次上限加上工单的轮次额度。
+ * 额度来自配置类错误的返还与管理员重置轮次；current_round 与轮次编号的语义不变。
+ */
+export function roundLimitOf(maxRounds: number, roundCredit = 0): number {
+  return maxRounds + Math.max(0, Math.trunc(roundCredit))
+}
+
+/** 总轮次 = 首轮 + 手动重试轮次；roundLimit 为有效轮次上限 */
+export function canManualRetry(currentRound: number, roundLimit: number): boolean {
+  return currentRound < roundLimit
 }

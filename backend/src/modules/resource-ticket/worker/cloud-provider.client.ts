@@ -5,20 +5,32 @@ import { MOCK_CLOUD_INSTANCES_PATH, MOCK_CLOUD_TOKEN_HEADER } from '~/modules/mo
 
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 
-/** provider 失败分类（U9）：三类都按失败处理并进入重试 */
+/**
+ * provider 失败分类（U9）。配置类错误不可重试，按最终失败收尾且不计入轮次上限（计划 003 KTD4）；
+ * 其余三类按失败处理并进入重试。
+ */
 export enum ProviderErrorCode {
   /** 调用超时：服务端可能已完成，下一次尝试会以同一幂等键拿到同一实例 */
   TIMEOUT = 'PROVIDER_TIMEOUT',
   /** 连接失败或 5xx */
   UNAVAILABLE = 'PROVIDER_UNAVAILABLE',
-  /** 其他非 2xx（含 401）或响应体缺少实例字段 */
+  /** 其他非 2xx（如 404、408、409、429）或响应体缺少实例字段 */
   REJECTED = 'PROVIDER_REJECTED',
+  /** HTTP 400、401、403、422：鉴权或请求被判非法，重试不会改变结果 */
+  CONFIG = 'PROVIDER_CONFIG',
 }
 
+/** 判为配置类错误的 HTTP 状态码 */
+const CONFIG_ERROR_STATUSES = new Set([400, 401, 403, 422])
+
 export class ProviderError extends Error {
-  constructor(readonly code: ProviderErrorCode, message: string) {
+  constructor(readonly code: ProviderErrorCode, message: string, readonly httpStatus?: number) {
     super(message)
     this.name = 'ProviderError'
+  }
+
+  get retryable(): boolean {
+    return this.code !== ProviderErrorCode.CONFIG
   }
 }
 
@@ -81,13 +93,15 @@ export class CloudProviderClient extends CloudProvider {
     const detail = errorMessageOf(data)
     const suffix = detail ? `：${detail}` : ''
     if (status >= 500)
-      throw new ProviderError(ProviderErrorCode.UNAVAILABLE, `开通接口暂不可用（HTTP ${status}）${suffix}`)
+      throw new ProviderError(ProviderErrorCode.UNAVAILABLE, `开通接口暂不可用（HTTP ${status}）${suffix}`, status)
+    if (CONFIG_ERROR_STATUSES.has(status))
+      throw new ProviderError(ProviderErrorCode.CONFIG, `开通接口返回配置类错误（HTTP ${status}）${suffix}`, status)
     if (status < 200 || status >= 300)
-      throw new ProviderError(ProviderErrorCode.REJECTED, `开通接口拒绝请求（HTTP ${status}）${suffix}`)
+      throw new ProviderError(ProviderErrorCode.REJECTED, `开通接口拒绝请求（HTTP ${status}）${suffix}`, status)
 
     const body = data as Partial<ProvisionedInstance> | undefined
     if (!body || typeof body.instanceId !== 'string' || !body.instanceId || typeof body.privateIp !== 'string' || !body.privateIp)
-      throw new ProviderError(ProviderErrorCode.REJECTED, `开通接口响应缺少实例字段（HTTP ${status}）`)
+      throw new ProviderError(ProviderErrorCode.REJECTED, `开通接口响应缺少实例字段（HTTP ${status}）`, status)
     return { instanceId: body.instanceId, privateIp: body.privateIp, existing: body.existing === true }
   }
 }

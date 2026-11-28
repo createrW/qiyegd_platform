@@ -1,10 +1,11 @@
 /**
- * 验收 AE6 / AE7：失败定位与重试、重试并发与上限（真实 worker，指数退避 3s / 9s）。
+ * 验收 AE6 / AE7：失败定位与重试、重试并发与上限（真实 worker，指数退避 3s / 9s）；
+ * 计划 003 AE1：配置类错误立即失败、丢弃 job 且不计入轮次上限。
  */
 import mysql from 'mysql2/promise'
 
-import { ApiClient, closeApiClients, ticketBody, waitForTicket } from '../support/api-client'
-import { mockCounts, openStackDb, setMockMode } from '../support/mock-mode'
+import { ApiClient, closeApiClients, sleep, ticketBody, waitForTicket } from '../support/api-client'
+import { mockCounts, openProvisionQueue, openStackDb, setMockMode } from '../support/mock-mode'
 
 /** 一轮 3 次尝试约 12 秒（退避 3s + 9s），留足余量 */
 const ROUND_TIMEOUT_MS = 45_000
@@ -14,6 +15,7 @@ describe('验收：失败定位、重试与上限（AE6 / AE7）', () => {
   let manager: ApiClient
   let admin: ApiClient
   let db: mysql.Connection
+  const queue = openProvisionQueue()
 
   const roundFailed = (round: number) => (detail: any) =>
     detail.ticket.status === 'PROVISION_FAILED' && detail.ticket.currentRound === round
@@ -36,6 +38,7 @@ describe('验收：失败定位、重试与上限（AE6 / AE7）', () => {
 
   afterAll(async () => {
     await setMockMode(admin, 'success')
+    await queue.close()
     await db.end()
     await closeApiClients()
   })
@@ -83,9 +86,39 @@ describe('验收：失败定位、重试与上限（AE6 / AE7）', () => {
     expect((await employee.post(`/res/tickets/${ticket.id}/retry`, { expectedRound: 2 })).code).toBe(200)
     const last = await waitForTicket(employee, ticket.id, roundFailed(3), ROUND_TIMEOUT_MS)
 
-    expect(last.ticket).toMatchObject({ currentRound: 3, maxRounds: 3, terminal: true })
+    // 计划 003 AE2：可重试的失败（503）计入上限，有效上限仍是 3
+    expect(last.ticket).toMatchObject({ currentRound: 3, maxRounds: 3, roundLimit: 3, terminal: true })
     expect(last.ticket.allowedActions).not.toContain('RETRY')
     expect((await employee.post(`/res/tickets/${ticket.id}/retry`, { expectedRound: 3 })).code).toBe(2006)
     expect(last.executions.map((round: any) => round.status)).toEqual(['FAILED', 'FAILED', 'FAILED'])
   }, 180_000)
+
+  it('计划 003 covers AE1：云平台凭据失效（401）时本轮 1 次尝试即失败、job 被丢弃且不计入轮次上限；切回 success 后重试，第 2 轮成功', async () => {
+    await setMockMode(admin, 'unauthorized')
+    const ticket = (await employee.post('/res/tickets', ticketBody('验收配置类错误：AE1'))).data.ticket
+    expect((await manager.post(`/res/tickets/${ticket.id}/approve`, { version: ticket.version })).code).toBe(200)
+
+    // 配置类错误不进入 3s / 9s 退避，第 1 次尝试后即失败
+    const failed = await waitForTicket(employee, ticket.id, roundFailed(1), 20_000)
+    expect(failed.ticket).toMatchObject({ lastErrorCode: 'PROVIDER_CONFIG', currentRound: 1, maxRounds: 3, roundLimit: 4, terminal: false, allowedActions: ['RETRY'] })
+    const round1 = failed.executions[0]
+    expect(round1).toMatchObject({ roundNo: 1, status: 'FAILED', failedAttempts: 1, lastErrorCode: 'PROVIDER_CONFIG' })
+    expect(round1.attempts.map((attempt: any) => [attempt.attemptNo, attempt.status, attempt.errorCode])).toEqual([[1, 'FAILED', 'PROVIDER_CONFIG']])
+    expect(failed.events.find((event: any) => event.eventType === 'EXECUTION_FAILED').detail).toMatchObject({ countsTowardLimit: false, httpStatus: 401 })
+
+    // bull 侧：等过首个退避周期（3s）后，job 仍是 failed 且只处理过 1 次。
+    // 若没有丢弃，它会在 3 秒后被重新处理、按重复消息跳过而变为 completed
+    await sleep(4000)
+    const job = await queue.getJob(`exec-${round1.id}`)
+    expect(await job.getState()).toBe('failed')
+    expect(job.attemptsMade).toBe(1)
+    expect((await mockCounts(db, ticket.id)).outcomes).toEqual(['FAILED'])
+
+    await setMockMode(admin, 'success')
+    expect((await employee.post(`/res/tickets/${ticket.id}/retry`, { expectedRound: 1 })).code).toBe(200)
+    const done = await waitForTicket(employee, ticket.id, ['PROVISIONED'], 30_000)
+    expect(done.ticket).toMatchObject({ currentRound: 2, roundLimit: 4 })
+    expect(done.executions.map((round: any) => [round.roundNo, round.status])).toEqual([[1, 'FAILED'], [2, 'SUCCEEDED']])
+    expect((await mockCounts(db, ticket.id)).instances).toBe(1)
+  }, 90_000)
 })

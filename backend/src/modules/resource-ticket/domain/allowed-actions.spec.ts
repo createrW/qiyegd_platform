@@ -11,7 +11,7 @@ const managerB: TicketActor = { uid: 204, name: '钱经理', deptId: 102, deptNa
 const auditor: TicketActor = { uid: 205, name: '孙审计', deptId: 100, deptName: '演示', roles: ['res_auditor'] }
 const admin: TicketActor = { uid: 1, name: 'admin', deptId: 1, deptName: '华东分部', roles: ['admin'] }
 
-function ticket(status: TicketStatus, overrides: Partial<{ applicantId: number, applicantDeptId: number, currentRound: number }> = {}) {
+function ticket(status: TicketStatus, overrides: Partial<{ applicantId: number, applicantDeptId: number, currentRound: number, roundCredit: number }> = {}) {
   return {
     applicantId: 200,
     applicantDeptId: 101,
@@ -74,6 +74,18 @@ describe('允许操作', () => {
     const exhausted = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3 })
     expect(listAllowedActions(employeeA, exhausted, MAX_ROUNDS)).toEqual([])
     expect(evaluateAction(employeeA, exhausted, TicketAction.RETRY, MAX_ROUNDS)).toEqual({ ok: false, reason: 'TICKET_RETRY_LIMIT_REACHED' })
+  })
+
+  it('计划 003 KTD3：重试资格按有效上限判断——第 3 轮失败后有 1 轮额度仍可重试，额度用完再拒绝（原因 2006）', () => {
+    const credited = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3, roundCredit: 1 })
+    expect(listAllowedActions(employeeA, credited, MAX_ROUNDS)).toEqual([TicketAction.RETRY])
+    expect(evaluateAction(managerA, credited, TicketAction.RETRY, MAX_ROUNDS)).toEqual({ ok: true })
+
+    const noCredit = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 3, roundCredit: 0 })
+    expect(evaluateAction(employeeA, noCredit, TicketAction.RETRY, MAX_ROUNDS)).toEqual({ ok: false, reason: 'TICKET_RETRY_LIMIT_REACHED' })
+
+    const creditUsed = ticket(TicketStatus.PROVISION_FAILED, { currentRound: 4, roundCredit: 1 })
+    expect(evaluateAction(employeeA, creditUsed, TicketAction.RETRY, MAX_ROUNDS)).toEqual({ ok: false, reason: 'TICKET_RETRY_LIMIT_REACHED' })
   })
 
   it('状态不符时返回状态冲突（原因 2002）', () => {

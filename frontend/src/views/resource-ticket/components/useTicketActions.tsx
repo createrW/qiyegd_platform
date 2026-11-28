@@ -209,7 +209,7 @@ export function useTicketActions(hooks: TicketActionHooks) {
   function confirmRetry(ticket: TicketView) {
     Modal.confirm({
       title: `重试开通 #${ticket.id}？`,
-      content: `将发起第 ${ticket.currentRound + 1} 轮开通（最多 ${ticket.maxRounds} 轮）。开通接口按工单幂等，已创建的实例不会重复创建。`,
+      content: `将发起第 ${ticket.currentRound + 1} 轮开通（最多 ${ticket.roundLimit} 轮）。开通接口按工单幂等，已创建的实例不会重复创建。`,
       okText: '确认重试',
       cancelText: '取消',
       onOk: () =>

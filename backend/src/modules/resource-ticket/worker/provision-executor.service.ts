@@ -34,11 +34,26 @@ export enum ExecuteOutcome {
   ABANDONED = 'ABANDONED',
 }
 
+/** ProvisionAttemptError 的附加信息，供处理器决定是否丢弃 job、输出链路日志 */
+export interface ProvisionAttemptContext {
+  /** 配置类错误为 false（计划 003 KTD4），缺省为 true */
+  retryable?: boolean
+  httpStatus?: number
+  ticketId?: number
+}
+
 /** 本次尝试失败且结果已落库；向 bull 抛出，非最后一次时按指数退避重试 */
 export class ProvisionAttemptError extends Error {
-  constructor(readonly code: string, message: string, readonly final: boolean) {
+  readonly retryable: boolean
+  readonly httpStatus?: number
+  readonly ticketId?: number
+
+  constructor(readonly code: string, message: string, readonly final: boolean, context: ProvisionAttemptContext = {}) {
     super(message)
     this.name = 'ProvisionAttemptError'
+    this.retryable = context.retryable ?? true
+    this.httpStatus = context.httpStatus
+    this.ticketId = context.ticketId
   }
 }
 
@@ -111,12 +126,16 @@ export class ProvisionExecutorService {
       const failure = error instanceof ProviderError
         ? error
         : new ProviderError(ProviderErrorCode.UNAVAILABLE, String((error as Error)?.message ?? error))
-      // bull 不再重试，或本轮失败次数已到上限，都按最后一次处理
-      const final = isFinalJobAttempt(input.attemptsMade, input.attempts) || claim.failedAttempts + 1 >= claim.maxAttempts
+      // 配置类错误重试也不会改变结果（计划 003 KTD4）；bull 不再重试，或本轮失败次数已到上限，也都按最后一次处理
+      const final = !failure.retryable || isFinalJobAttempt(input.attemptsMade, input.attempts) || claim.failedAttempts + 1 >= claim.maxAttempts
       const recorded = await this.recordFailure(claim, failure, final, input, Date.now() - startedAt)
       if (!recorded)
         return ExecuteOutcome.ABANDONED
-      throw new ProvisionAttemptError(failure.code, failure.message, final)
+      throw new ProvisionAttemptError(failure.code, failure.message, final, {
+        retryable: failure.retryable,
+        httpStatus: failure.httpStatus,
+        ticketId: claim.ticketId,
+      })
     }
 
     const recorded = await this.recordSuccess(claim, instance, Date.now() - startedAt)
@@ -319,11 +338,14 @@ export class ProvisionExecutorService {
       })
 
       if (final) {
+        // 配置类错误不计入申请人的轮次上限：工单置开通失败的同一条更新里返还一轮额度（计划 003 KTD3/KTD4），
+        // 工单已不在本轮开通中时这条更新影响 0 行，额度也不会被返还
         const updated = await this.updateTicket(manager, claim, {
           status: TicketStatus.PROVISION_FAILED,
           lastErrorCode: failure.code,
           lastErrorMessage: message,
           finishedAt: now,
+          ...(failure.retryable ? {} : { roundCredit: () => 'round_credit + 1' }),
         })
         await this.events.append(manager, {
           ticketId: claim.ticketId,
@@ -338,6 +360,8 @@ export class ProvisionExecutorService {
             maxAttempts: claim.maxAttempts,
             errorCode: failure.code,
             errorMessage: message,
+            countsTowardLimit: failure.retryable,
+            httpStatus: failure.httpStatus ?? null,
           },
         })
         return
@@ -361,9 +385,9 @@ export class ProvisionExecutorService {
       })
     })
     if (recorded) {
-      this.log.warn('attempt.failed', { ...this.chainFields(claim), errorCode: failure.code, durationMs, final })
+      this.log.warn('attempt.failed', { ...this.chainFields(claim), errorCode: failure.code, httpStatus: failure.httpStatus, durationMs, final })
       if (final)
-        this.log.warn('round.failed', { ...this.chainFields(claim), errorCode: failure.code, roundNo: claim.roundNo })
+        this.log.warn('round.failed', { ...this.chainFields(claim), errorCode: failure.code, httpStatus: failure.httpStatus, roundNo: claim.roundNo })
       else
         this.log.info('retry.scheduled', { ...this.chainFields(claim), delayMs })
     }

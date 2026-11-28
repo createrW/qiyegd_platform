@@ -1,4 +1,4 @@
-import { canManualRetry } from './retry-policy'
+import { canManualRetry, roundLimitOf } from './retry-policy'
 import { hasRole, ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, TicketActor } from './ticket-scope'
 import { TicketStatus } from './ticket-status'
 
@@ -37,6 +37,8 @@ export interface ActionTicket {
   applicantDeptId: number
   status: TicketStatus
   currentRound: number
+  /** 轮次额度（计划 003 KTD3），缺省为 0 */
+  roundCredit?: number
 }
 
 const allow: Decision = { ok: true }
@@ -71,7 +73,7 @@ export function evaluateAction(actor: TicketActor, ticket: ActionTicket, action:
         return deny('TICKET_ACTION_FORBIDDEN')
       if (ticket.status !== TicketStatus.PROVISION_FAILED)
         return deny('TICKET_STATE_CONFLICT')
-      return canManualRetry(ticket.currentRound, maxRounds) ? allow : deny('TICKET_RETRY_LIMIT_REACHED')
+      return canManualRetry(ticket.currentRound, roundLimitOf(maxRounds, ticket.roundCredit)) ? allow : deny('TICKET_RETRY_LIMIT_REACHED')
 
     case TicketAction.COPY:
       if (!isApplicant)

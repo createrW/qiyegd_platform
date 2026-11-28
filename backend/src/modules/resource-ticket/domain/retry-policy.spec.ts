@@ -4,6 +4,7 @@ import {
   INTERRUPTED_ATTEMPT_LIMIT,
   isFinalJobAttempt,
   remainingAutoAttempts,
+  roundLimitOf,
 } from './retry-policy'
 
 describe('自动重试判定', () => {
@@ -39,5 +40,25 @@ describe('手动重试判定', () => {
 
   it('中断次数上限为 3', () => {
     expect(INTERRUPTED_ATTEMPT_LIMIT).toBe(3)
+  })
+})
+
+describe('有效轮次上限（计划 003 KTD3）', () => {
+  it('等于配置上限加轮次额度；额度缺省为 0', () => {
+    expect(roundLimitOf(3)).toBe(3)
+    expect(roundLimitOf(3, 0)).toBe(3)
+    expect(roundLimitOf(3, 1)).toBe(4)
+    expect(roundLimitOf(3, 2)).toBe(5)
+  })
+
+  it('防御性处理：负数或小数额度不会让上限低于配置值，小数向零取整', () => {
+    expect(roundLimitOf(3, -1)).toBe(3)
+    expect(roundLimitOf(3, 1.9)).toBe(4)
+  })
+
+  it('currentRound=3、maxRounds=3 时，额度为 1 仍可重试，额度为 0 不可', () => {
+    expect(canManualRetry(3, roundLimitOf(3, 1))).toBe(true)
+    expect(canManualRetry(3, roundLimitOf(3, 0))).toBe(false)
+    expect(canManualRetry(4, roundLimitOf(3, 1))).toBe(false)
   })
 })

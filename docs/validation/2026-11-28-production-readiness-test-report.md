@@ -141,3 +141,61 @@
   - `redis-fault-test all`：stop、pause 与 acl 三类故障注入全部通过。入队失败的工单在 Redis 恢复后由对账器补投并开通，各自只有一台实例。
   - `crash-test`：通过。
   - `multi-worker-test` 第一次失败：开通结果本身正确，20 张工单都已开通。失败原因是实验在 worker 日志里检索"租约仍由其他执行者持有"这句中文来统计租约竞争，而 U3 已把它改成结构化事件 `attempt.skipped reason=lease_held`，检索结果为 0。这是 U3 引入、到这里才暴露的回归，修正提交为 `9779391`。修正实验的匹配规则后重跑通过：对照组 4 个被竞争的轮次共有 12 条跳过记录，其中 6 条来自另一个副本；kill 组 3 轮都通过。
+
+## 6. 配置类错误立即失败且不计轮次（U6）
+
+- **改动**：
+  - 分类：`worker/cloud-provider.client.ts` 把 HTTP 400、401、403、422 归为 `PROVIDER_CONFIG`。这类错误不可重试，错误对象带 HTTP 状态码；其余分类不变。
+  - 执行服务遇到配置类错误时：
+    - 本次尝试直接作为本轮最后一次。
+    - 工单置开通失败的同一条更新里 `round_credit + 1`。若工单已不在本轮开通中，这条更新影响 0 行，额度不返还。
+    - `EXECUTION_FAILED` 事件详情增加 `countsTowardLimit` 与 `httpStatus`；`attempt.failed`、`round.failed` 日志增加 `httpStatus`。
+  - 处理器：遇到最终且不可重试的失败，先 `job.discard()`、输出 `job.discarded`，再抛出。已对照 bull 4.16.5 源码核实：`discard()` 只置位 `_discarded`，`moveToFailed` 以 `attemptsMade < attempts && !_discarded` 决定是否重试。
+  - 有效轮次上限 `roundLimitOf(maxRounds, roundCredit)` 统一用于以下判断：
+    - 重试资格；
+    - 重试的条件更新：`current_round < :maxRounds + round_credit`；
+    - 冲突解释；
+    - 终态判断。
+    - 视图新增 `roundLimit`；`maxRounds` 仍是配置值。
+  - 模拟云新增两个模式，都不需要迁移（`mode` 列为 varchar(16)，放得下）：
+    - `unauthorized`：401，错误码 `CREDENTIALS_INVALID`；
+    - `unprocessable`：422，错误码 `INVALID_PARAMETER`。
+  - 前端：
+    - 读取轮次上限的五处都改用 `roundLimit`。
+    - 失败说明抽成纯函数 `failureDescriptionOf`。
+    - 时间线上 `countsTowardLimit=false` 的轮次注明"本轮不计入重试次数"。
+  - README 的模拟云模式表与架构说明已同步。
+- **先失败后通过**：
+  - 分类的表驱动单测（14 个）先于实现：改实现前 13 个失败，只有"2xx 且字段齐全返回实例"一个通过；改实现后 14 个全部通过。
+  - 为确认新集成测试确实约束了实现，临时去掉三处实现（额度返还、丢弃 job、重试条件里的 `round_credit`），只运行带"计划 003"字样的用例。6 个新用例全部失败：
+    - 4 个在 `round_credit: 1` 上失败；
+    - 真实 bull 用例里 job 进入 `delayed` 而不是 `failed`，说明 bull 还会再重试；
+    - 命令用例返回 2002：条件更新影响 0 行，冲突解释回落为状态冲突。
+  - 随后三个文件按备份还原，SHA-256 与修改前一致。
+- **测试**（结果均来自最终工作树，各项开始时负载 4.2–8.7，峰值 8.7，没有重跑）：
+  - `scripts/devenv.sh test`：16 个套件、193 个用例通过，新增 19 个：分类 14 个，有效上限的资格、终态与上限函数 5 个。
+  - `scripts/devenv.sh test:int`：8 个套件、125 个用例通过，新增 9 个：
+    - 执行服务 4 个：两个配置类模式各 1 个，先 503 后 401 一个，调用期间工单移出本轮不返还额度一个；
+    - 真实 bull 丢弃 job 1 个；
+    - 模拟云 3 个；
+    - 带额度重试的命令用例 1 个。
+    - 原"mock 返回 401 记为拒绝"的参数化用例改为按配置类错误断言；`fail` 模式用例增加"失败的轮次计入上限"（`round_credit=0`、`countsTowardLimit=true`）的断言。
+  - `scripts/devenv.sh acceptance`：先 `build` 重启运行栈，再运行验收。5 个套件、11 个用例通过，新增的 AE1 用例 6.3 秒：
+    - 401 时本轮 1 次尝试即失败，`roundLimit` 变为 4；
+    - 4 秒后 bull 中的 job 仍是 `failed`、`attemptsMade=1`；
+    - 切回 `success` 后第 2 轮开通成功，只有 1 台实例。
+    - 运行栈 worker 日志里，工单 908 依次出现 `attempt.failed`、`round.failed`、`job.discarded`、`job.failed`，都带 `httpStatus=401`，摘录见 `2026-11-28-production-readiness-logs/u6-worker-config-chain.txt`。
+  - `scripts/devenv.sh fe:check`：
+    - typecheck 与限定范围的 lint 为 0 问题；
+    - vitest 6 个文件、40 个用例通过，新增 3 个；
+    - 构建成功；输出中的 tinymce 插件 ENOENT 提示在 U1 基线里同样存在。
+  - 项目自有目录 lint：97 个文件，0 错误 0 警告。
+- **一次门禁漏判**：
+  - 第一次完整验证时，lint 那一步记为 rc=0，日志里实际有 3 个错误：两个测试标题以大写的 "HTTP" 开头，另有一处导入顺序不对。原因是 U1 的统计脚本只记录现状，总是返回 0。
+  - 修正后新增门禁脚本 `lint-gate.sh`，要求汇总行为 `ERRORS=0 WARNINGS=0`，后续单元一律用它。随后在最终工作树上重跑了单测、集成与 lint。
+  - 验收与 fe:check 没有重跑，因为这次修正只改了测试标题与导入顺序，不涉及运行代码。
+- **与计划的差异与观察**：
+  - 计划列出的 `domain/ticket-status.ts` 无需改动：该文件里没有云厂商错误码的文案，前端也直接显示错误码。
+  - 种子迁移里 `res_mock_cloud_mode` 参数的备注仍只列出最初的四个模式。历史迁移不修改，模式清单以 README 为准。
+  - 丢弃 job 按计划只用于最终且不可重试的失败。可重试错误到达本轮上限、而 bull 仍有剩余次数时（例如对账器补投的 job），bull 还会再处理一次并按重复消息跳过。这是既有行为，本单元未改。
+  - 计划测试清单之外补了以下用例，都只验证本单元的行为：验收 AE1、带额度重试的命令用例、工单移出本轮不返还额度、配置类模式下幂等优先，以及前端时间线注记。

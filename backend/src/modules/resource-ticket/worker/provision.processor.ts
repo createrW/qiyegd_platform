@@ -16,13 +16,32 @@ export class ProvisionProcessor {
 
   constructor(private readonly executor: ProvisionExecutorService) {}
 
+  /**
+   * 配置类错误（计划 003 KTD4）在执行服务里已按本轮最终失败落库；抛出前先丢弃 job，
+   * 否则 bull 仍按剩余 attempts 退避重试，只会再被当作重复消息跳过一次。
+   */
   @Process({ name: PROVISION_JOB, concurrency: PROVISION_CONCURRENCY })
   async handle(job: Job<ProvisionJobData>): Promise<ExecuteOutcome> {
-    return this.executor.execute({
-      executionId: Number(job.data.executionId),
-      attemptsMade: job.attemptsMade,
-      attempts: job.opts.attempts ?? 1,
-    })
+    try {
+      return await this.executor.execute({
+        executionId: Number(job.data.executionId),
+        attemptsMade: job.attemptsMade,
+        attempts: job.opts.attempts ?? 1,
+      })
+    }
+    catch (error) {
+      if (error instanceof ProvisionAttemptError && error.final && !error.retryable) {
+        // bull 4.16.5 的实现只同步置位 _discarded（moveToFailed 据此不再重试），类型声明为 Promise，按声明等待
+        await job.discard()
+        this.log.warn('job.discarded', {
+          ticketId: error.ticketId,
+          executionId: Number(job.data.executionId),
+          errorCode: error.code,
+          httpStatus: error.httpStatus,
+        })
+      }
+      throw error
+    }
   }
 
   /**

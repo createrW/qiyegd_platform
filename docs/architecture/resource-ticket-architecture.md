@@ -133,14 +133,15 @@ sequenceDiagram
   W->>M: POST /api/mock-cloud/v1/instances（幂等键 ticket-<id>，超时 5s）
   alt 成功
     W->>DB: 事务：按令牌释放租约并置轮次成功；尝试成功；工单 PROVISIONED（version+1）；事件
-  else 失败（超时 / 不可用 / 拒绝）
-    W->>DB: 事务：按令牌释放租约；尝试失败；未到最后一次 → RETRY_WAIT + next_retry_at（按数据库时间写入）；最后一次 → 轮次与工单失败
-    W-->>Q: 抛出错误，bull 按指数退避重试（3s、9s）
+  else 失败（超时 / 不可用 / 拒绝 / 配置类）
+    W->>DB: 事务：按令牌释放租约；尝试失败；未到最后一次 → RETRY_WAIT + next_retry_at（按数据库时间写入）；最后一次（含配置类错误）→ 轮次与工单失败
+    W-->>Q: 抛出错误，bull 按指数退避重试（3s、9s）；配置类错误先丢弃 job，不再重试
   end
 ```
 
-- provider 错误分类：超时 → `PROVIDER_TIMEOUT`；连接失败或 5xx → `PROVIDER_UNAVAILABLE`；其他非 2xx（含 401）或缺少实例字段 → `PROVIDER_REJECTED`。三者都按失败处理并进入重试；错误信息截断到 500 字以内，只保存摘要、不保存堆栈（KTD12）。
-- “最后一次”判定：`attemptsMade + 1 >= attempts`（已对照 bull 4.16.5 源码核实 `attemptsMade` 在失败后自增）或本轮失败次数达到上限，二者满足其一即置失败。
+- provider 错误分类：超时 → `PROVIDER_TIMEOUT`；连接失败或 5xx → `PROVIDER_UNAVAILABLE`；HTTP 400、401、403、422 → `PROVIDER_CONFIG`（计划 003 KTD4）；其他非 2xx 或缺少实例字段 → `PROVIDER_REJECTED`。`PROVIDER_CONFIG` 不可重试：本次尝试即为本轮最后一次，工单置开通失败的同一条更新里 `round_credit + 1`（不计入申请人的轮次上限），失败事件详情带 `countsTowardLimit: false` 与 `httpStatus`，处理器随后丢弃 job，bull 不再退避重试。`PROVIDER_TIMEOUT`、`PROVIDER_UNAVAILABLE`、`PROVIDER_REJECTED` 按失败处理并进入重试。错误信息截断到 500 字以内，只保存摘要、不保存堆栈（KTD12）。
+- “最后一次”判定：错误不可重试，或 `attemptsMade + 1 >= attempts`（已对照 bull 4.16.5 源码核实 `attemptsMade` 在失败后自增），或本轮失败次数达到上限，三者满足其一即置失败。
+- 轮次上限：重试资格、重试的条件更新与终态判断都按有效上限 `maxRounds + round_credit`（计划 003 KTD3）；视图同时返回配置值 `maxRounds` 与有效值 `roundLimit`。
 - 终态回写在处理器内完成，不依赖 bull 的 failed 事件；处理器失败必须向外抛出（上游系统任务处理器会吞掉异常，不复用）。
 
 ### 时间参数与不变量

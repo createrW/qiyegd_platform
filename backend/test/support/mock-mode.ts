@@ -10,7 +10,7 @@ import { DEFAULT_PROVISION_QUEUE_PREFIX, PROVISION_QUEUE, ProvisionJobData } fro
 
 import { ApiClient } from './api-client'
 
-export type MockMode = 'success' | 'fail' | 'timeout' | 'flaky'
+export type MockMode = 'success' | 'fail' | 'timeout' | 'flaky' | 'unauthorized' | 'unprocessable'
 
 export async function setMockMode(admin: ApiClient, mode: MockMode): Promise<void> {
   const list = await admin.get<{ items: { id: number, name: string, key: string, value: string, remark?: string }[] }>('/system/param-config?page=1&pageSize=100')

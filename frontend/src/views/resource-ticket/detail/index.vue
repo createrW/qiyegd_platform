@@ -33,7 +33,7 @@
             <div class="flex flex-wrap items-center gap-3">
               <span class="text-lg font-semibold">工单 #{{ ticket!.id }}</span>
               <TicketStatusTag :status="ticket!.status" data-testid="ticket-status" />
-              <span v-if="ticket!.currentRound" class="text-gray-500">第 {{ ticket!.currentRound }} / {{ ticket!.maxRounds }} 轮</span>
+              <span v-if="ticket!.currentRound" class="text-gray-500">第 {{ ticket!.currentRound }} / {{ ticket!.roundLimit }} 轮</span>
               <WorkerStatusBadge :provisioning="ticket!.status === 'PROVISIONING'" />
             </div>
             <a-space wrap>
@@ -143,6 +143,7 @@
   import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
   import {
     ACTION_LABELS,
+    failureDescriptionOf,
     formatTimeOrDash,
     osImageLabel,
     POLL_ERROR_RETRY_LIMIT,
@@ -201,15 +202,7 @@
     return interval ? `每 ${interval / 1000} 秒自动刷新` : '工单已结束，不再自动刷新';
   });
 
-  const failureDescription = computed(() => {
-    const current = ticket.value;
-    if (!current) return '';
-    const retryHint =
-      current.currentRound < current.maxRounds
-        ? `可点击“重试开通”发起第 ${current.currentRound + 1} 轮（最多 ${current.maxRounds} 轮）。`
-        : '已达到最大轮次，不能再重试；如仍需资源请“复制再申请”。';
-    return `${current.lastErrorMessage ?? ''} ${retryHint}`.trim();
-  });
+  const failureDescription = computed(() => (ticket.value ? failureDescriptionOf(ticket.value) : ''));
 
   function stopPolling() {
     if (timer) clearTimeout(timer);
