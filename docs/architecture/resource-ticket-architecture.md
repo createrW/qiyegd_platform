@@ -172,6 +172,13 @@ worker 启动时与每 15 秒扫描一次：状态为 QUEUED / RUNNING / RETRY_W
 
 worker 崩溃恢复路径：进行中的尝试留在 RUNNING，租约 7 秒后过期；bull 锁 15 秒后过期，stalled 检查把 job 放回等待；新 worker 抢占时把遗留尝试标为 INTERRUPTED 并以同一幂等键继续，模拟云返回已创建的同一实例。
 
+## 9a. 存活与就绪探针（计划 003 KTD12）
+
+- `GET /api/healthz`：存活，进程能处理请求即返回 `{"status":"ok"}`，不检查依赖。
+- `GET /api/readyz`：就绪，并行检查 MySQL（`SELECT 1`）与 Redis（`PING`），各 2 秒上限；全部正常返回 200，否则 503。响应只有 `status` 与各依赖的 `up`/`down`，不含连接地址与错误原文。同一时刻至多一次在途检查，并发请求共用结果；不缓存结果。依赖状态变化时记录结构化日志 `probe.dependency_down` / `probe.dependency_up`（只含错误类别）。
+- 两条路径由 `ProbeModule`（`ResourceTicketModule` 导入）注册的 Nest 中间件直接答复，不进入路由，因此不经过上游的全局鉴权守卫（它在判断公开路由之前就查 Redis）、限流、拦截器与异常过滤器；Fastify 下 middie 在响应结束后不再继续，全局前缀 `api` 同样作用于中间件路径。
+- compose 中 api 的健康检查请求 `/api/readyz`：`interval` 5 秒、`timeout` 3 秒、`retries` 3、`start_period` 60 秒，依赖故障后约 15 秒显示 unhealthy。不健康只用于可见性，compose 不会因此重启容器；没有服务以 api 健康作为启动条件。
+
 ## 10. 执行器在线状态
 
 worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过期）与 `res:worker:last-seen`（24 小时过期）；正常退出时删除在线键。`GET /api/res/tickets/meta` 以在线键是否存在判定在线，并返回最近心跳时间。前端徽标独立于工单轮询，每 5 秒刷新一次；离线且工单开通中时提示“开通将在执行器恢复后继续”。

@@ -325,3 +325,35 @@
 - **与计划的差异**：
   - 已等待时长满 1 天后同时显示余下的小时，例如"1 天 1 小时"，比只显示天数更利于主管判断先后。
   - 调整了 3 个既有 E2E 用例，原因见上，计划的文件清单里没有列出。
+
+## 10. api 存活与就绪检查（U10）
+
+- **改动**：
+  - 新增 `ops/probe.service.ts`、`ops/probe.middleware.ts` 与 `ops/probe.module.ts`，由 `ResourceTicketModule` 导入 `ProbeModule`。
+  - `GET /api/healthz` 只表示进程能处理请求，不检查依赖。
+  - `GET /api/readyz` 并行检查 MySQL（`SELECT 1`）与 Redis（`PING`），各 2 秒上限；全部正常返回 200，否则 503。响应只有 `status` 与各依赖的 `up`/`down`。
+  - 同一时刻至多一次在途检查，并发请求共用结果；不缓存结果。依赖状态变化时记 `probe.dependency_down` / `probe.dependency_up`，只含错误类别。
+  - 两条路径由中间件直接答复、不调用后续处理，因此不进入路由，也不经过全局鉴权守卫、限流、拦截器与异常过滤器。
+  - compose 中 api 的健康检查改为请求 `/api/readyz` 并判断 200：`interval` 5 秒、`timeout` 3 秒、`retries` 从 30 改为 3、新增 `start_period` 60 秒。
+  - 核对了 `scripts/devenv.sh` 与 compose：没有任何地方等待 api 健康，web 只按启动依赖 api，故障实验在复位之后只等 Redis 恢复。所以 api 健康检查改为看依赖后，不会卡住任何流程。
+  - README 的"验证安装"与架构说明（新增 9a 节）已同步。
+- **方案核实**：中间件方案在 Fastify 加全局前缀下成立。集成测试经真实 HTTP 服务访问 `/api/healthz` 与 `/api/readyz` 均得到中间件的答复，不需要 KTD12 的备选方案（经 `HttpAdapterHost` 注册 Fastify 路由）。
+- **先失败后通过**：
+  - 临时去掉在途合并，"同时 10 个检查只查一次依赖"的单测失败；
+  - 临时清空中间件注册，3 个集成用例全部失败（路径没有答复）。
+  - 随后两个文件按备份还原，SHA-256 一致。
+- **测试**（各项开始时负载 2.3–3.8，没有重跑）：
+  - `scripts/devenv.sh test`：17 个套件、201 个用例通过。新增探针服务单测 3 个：并发合并且完成后重新检查、不答复时 2 秒判为 down、只在状态变化时记日志且日志与结果不含错误原文。
+  - `scripts/devenv.sh test:int`：9 个套件、138 个用例通过，新增 `probe.int-spec.ts` 3 个。测试应用复刻全局前缀、全局守卫（用计数守卫代替上游鉴权守卫）、限流守卫与上游响应包装拦截器：
+    - 对照路由会被包装、受限流（第 2 次返回 429）并计入守卫；探针连续 5 次都是 200，守卫调用 0 次，响应没有被包装。
+    - Redis 指向无服务端口时，`/api/readyz` 0.2 秒返回 503、`redis=down`，响应里没有地址与 `ECONNREFUSED`，`/api/healthz` 仍为 200。
+    - 数据库不答复时约 2.0 秒返回 503、`mysql=down`。
+  - 项目自有目录 lint 门禁：103 个文件，0 错误 0 警告。
+  - `scripts/devenv.sh build` 与 `up` 之后，API 验收 5 个套件、11 个用例通过（回归）。
+  - 运行栈：api 按新的健康检查配置重建后约 6 秒即为 healthy；从宿主机请求 `/api/healthz` 与 `/api/readyz` 都返回 200，就绪响应为 `{"status":"ok","checks":{"mysql":"up","redis":"up"}}`。记录见 `2026-11-28-production-readiness-logs/u10-stack-health.txt`。
+  - Redis 真实故障下的表现由 U12 的 `health` 模式验证。
+  - 本单元没有改前端，未运行 fe:check 与 E2E。
+- **一次脚本错误**：第一次运行时，栈健康脚本把 `$status` 后紧跟的全角逗号当成变量名的一部分，在 `set -u` 下报错退出，与被测对象无关。改为 `${status}` 后强制重建 api 重测，结果如上。
+- **与计划的差异**：
+  - 中间件注册放在新增的 `ProbeModule` 里，由 `ResourceTicketModule` 导入，而不是直接在 `ResourceTicketModule` 实现 `configure`。这样集成测试只需装配探针与依赖，不必拉起依赖 bull 与配置模块的整个工单模块。
+  - 两条路径各用一个中间件类，避免在中间件里解析路径：middie 挂载中间件时会改写 `req.url`。

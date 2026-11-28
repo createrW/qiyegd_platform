@@ -172,6 +172,8 @@ scripts/devenv.sh ps    # mysql、redis、dev、api、worker、web 都应在运�
 | --- | --- |
 | `http://127.0.0.1:8088` | 前端。用 `a_emp1` / `Qy123456` 登录，登录页需要输入图形验证码 |
 | `http://127.0.0.1:7001/api-docs` | 后端 Swagger 文档 |
+| `http://127.0.0.1:7001/api/healthz` | 存活探针：进程能处理请求即返回 200，不检查依赖 |
+| `http://127.0.0.1:7001/api/readyz` | 就绪探针：MySQL 与 Redis 都可用返回 200，否则 503；`ps` 里 api 的 healthy 状态由它判定 |
 
 ### 停止与卸载
 

@@ -2,6 +2,7 @@ import { Inject, Module, OnModuleInit } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 
 import { RES_TICKET_ENTITIES } from './entities'
+import { ProbeModule } from './ops/probe.module'
 import { ProvisionQueueModule } from './queue/provision-queue.module'
 import { assertTimingInvariants, RES_TICKET_CONFIG, ResTicketConfig } from './resource-ticket.config'
 import { TicketActorService } from './services/ticket-actor.service'
@@ -14,7 +15,8 @@ import { TicketController } from './ticket.controller'
 
 /** API 进程中的资源工单模块：只投递开通任务，不消费（KTD7） */
 @Module({
-  imports: [TypeOrmModule.forFeature(RES_TICKET_ENTITIES), ProvisionQueueModule],
+  // ProbeModule 注册 /api/healthz 与 /api/readyz 两条探针（计划 003 KTD12）
+  imports: [TypeOrmModule.forFeature(RES_TICKET_ENTITIES), ProvisionQueueModule, ProbeModule],
   controllers: [TicketController],
   providers: [
     TicketActorService,

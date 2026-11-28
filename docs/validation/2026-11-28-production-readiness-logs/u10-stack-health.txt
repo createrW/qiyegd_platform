@@ -1,0 +1,7 @@
+api 容器启动于 2026-11-28T13:17:35.854234394Z
+healthcheck: {"Test":["CMD","node","-e","require('node:http').get('http://127.0.0.1:7001/api/readyz',{timeout:2800},r=>process.exit(r.statusCode===200?0:1)).on('timeout',function(){this.destroy()}).on('error',()=>process.exit(1))"],"Interval":5000000000,"Timeout":3000000000,"StartPeriod":60000000000,"Retries":3}
+api 健康状态=healthy，自本脚本开始约 6 秒
+0 2026-11-28 05:17:40.949275312 -0800 PST
+
+healthz -> {"status":"ok"} http=200 用时=0.006265s
+readyz -> {"status":"ok","checks":{"mysql":"up","redis":"up"}} http=200 用时=0.003449s

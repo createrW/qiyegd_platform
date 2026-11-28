@@ -109,11 +109,15 @@ services:
       - '127.0.0.1:7001:7001'
     depends_on: *db-ready
     restart: unless-stopped
+    # 计划 003 KTD12：请求就绪接口，MySQL 与 Redis 都可用才算健康（接口在 3 秒内答复）。
+    # start_period 内的失败不计数，用来容忍启动；之后连续 3 次失败（约 15 秒）即显示 unhealthy。
+    # 不健康只用于可见性，compose 不会因此重启容器
     healthcheck:
-      test: ['CMD', 'node', '-e', "require('node:net').connect(7001,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      test: ['CMD', 'node', '-e', "require('node:http').get('http://127.0.0.1:7001/api/readyz',{timeout:2800},r=>process.exit(r.statusCode===200?0:1)).on('timeout',function(){this.destroy()}).on('error',()=>process.exit(1))"]
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 3
+      start_period: 60s
 
   # 开通 worker：独立进程消费 res-provision 队列；崩溃后由重启策略拉起
   worker:
