@@ -1,0 +1,59 @@
+# 计划 003 U1 回归基线（提交 d10204d，隔离环境 colima qiyegd）
+# 列：检查、开始、结束、退出码；负载为每项开始时的 1 分钟负载
+be-test	2026-11-28 02:29:43	2026-11-28 02:29:51	0
+fe-check	2026-11-28 02:29:51	2026-11-28 02:30:23	0
+lint-be	2026-11-28 02:30:23	2026-11-28 02:30:31	0
+lint-fe	2026-11-28 02:30:31	2026-11-28 02:30:32	0
+be-test-int	2026-11-28 02:30:32	2026-11-28 02:31:06	0
+acceptance	2026-11-28 02:31:06	2026-11-28 02:32:19	0
+be-lint-owned	2026-11-28 02:32:19	2026-11-28 02:32:23	0
+audit-be	2026-11-28 02:32:23	2026-11-28 02:32:43	0
+audit-fe	2026-11-28 02:32:43	2026-11-28 02:32:44	0
+gitleaks	2026-11-28 02:32:44	2026-11-28 02:32:50	1
+api-startup	2026-11-28 02:32:50	2026-11-28 02:32:55	0
+
+# 负载记录
+be-test	start	3.73
+fe-check	start	3.78
+lint-be	start	3.70
+lint-fe	start	4.64
+be-test-int	start	4.64
+acceptance	gate	4.25	waited=0s	then=4.25
+acceptance	start	4.25	try=1
+acceptance	peak	4.25	try=1	rc=0
+be-lint-owned	start	3.40
+audit-be	start	3.29
+audit-fe	start	3.14
+gitleaks	start	3.13
+api-startup	start	3.20
+
+## be-test
+Test Suites: 13 passed, 13 total
+Tests:       156 passed, 156 total
+Time:        6.682 s, estimated 56 s
+## be-test-int
+Test Suites: 8 passed, 8 total
+Tests:       97 passed, 97 total
+Time:        25.706 s, estimated 42 s
+## acceptance
+Test Suites: 5 passed, 5 total
+Tests:       10 passed, 10 total
+Time:        72.961 s, estimated 101 s
+## fe-check
+Found 0 warnings and 0 errors.
+ Test Files  6 passed (6)
+      Tests  37 passed (37)
+✓ built in 5.97s
+## lint-be
+backend 全量 lint：当前有问题的文件 12 个，U1 基线 12 个
+错误与警告合计：17 个错误，0 个警告
+通过：问题文件集合是 U1 基线的子集，resource-ticket 范围内为 0
+## lint-fe
+frontend 全量 lint：当前有问题的文件 37 个，U1 基线 37 个
+错误与警告合计：62 个错误，26 个警告
+通过：问题文件集合是 U1 基线的子集，resource-ticket 范围内为 0
+## be-lint-owned（src/modules/resource-ticket、src/modules/mock-cloud、src/worker*.ts、src/migrations/1795*.ts、test）
+FILES=90 ERRORS=0 WARNINGS=0
+eslint rc=0
+## api-startup
+port_open_after=2s healthy_after=5s（健康检查间隔 5 秒，后者有 5 秒粒度）

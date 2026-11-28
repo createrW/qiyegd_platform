@@ -1,0 +1,16 @@
+# 计划 003 U1 密钥扫描（gitleaks 8.24.3，detect --log-opts=--all --redact，53 commits scanned）
+# 列：规则、文件（命中提交中的路径）、行、提交；作者信息不抄录
+jwt	deploy/sql/nest_admin.sql	711	dbc6000
+jwt	deploy/sql/nest_admin.sql	712	dbc6000
+jwt	deploy/sql/nest_admin.sql	713	dbc6000
+jwt	deploy/sql/nest_admin.sql	714	dbc6000
+jwt	deploy/sql/nest_admin.sql	715	dbc6000
+jwt	deploy/sql/nest_admin.sql	737	dbc6000
+jwt	deploy/sql/nest_admin.sql	738	dbc6000
+jwt	deploy/sql/nest_admin.sql	739	dbc6000
+jwt	deploy/sql/nest_admin.sql	740	dbc6000
+jwt	deploy/sql/nest_admin.sql	741	dbc6000
+# 判定：10 处全部是误报。命中提交 dbc6000 是上游 nest-admin 的 subtree 导入（Squashed 'backend/' content from commit 5b549e5），
+# 文件是上游演示库的 SQL 转储（当前树中为 backend/deploy/sql/nest_admin.sql），行内是 user_access_tokens 与 user_refresh_tokens 两张表
+# 在 2024 年 2 月为上游 1 号用户签发的令牌，库内到期时间为 2024-02 至 2024-03；本项目的 compose、脚本与迁移都不加载这份转储，
+# 上游初始化迁移也不写入令牌行；守卫只接受写入本库 user_access_tokens 的令牌。处理：U14 在 .gitleaks.toml 按路径放行并注明原因。

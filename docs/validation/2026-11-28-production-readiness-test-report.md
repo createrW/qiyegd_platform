@@ -1,0 +1,66 @@
+# 资源工单生产标准补齐验证报告（计划 003）
+
+本报告按单元记录计划 `docs/plans/2026-11-28-001-feat-resource-ticket-production-readiness-plan.md` 的实际运行结果。所有命令都在隔离环境（colima profile `qiyegd`）中经 `scripts/devenv.sh` 执行。结论只来自实际观测，未运行或受限的项目单独写明。输出摘录在 `docs/validation/2026-11-28-production-readiness-logs/`。
+
+## 1. 改动前基线与执行期核实（U1）
+
+基线提交为 `d10204d`：分支 `feat/production-readiness` 从 `feat/resource-ticket-mvp` 的 `ab27242` 拉出，只多了计划文件。运行时间为 2026-11-28 02:29–02:33。各项开始时的 1 分钟负载在 3.1–4.7 之间，没有触发负载等待，也没有重跑。
+
+### 1.1 回归基线
+
+| 检查 | 结果 | 耗时 |
+| --- | --- | --- |
+| `scripts/devenv.sh test`（后端单测） | 13 个套件、156 个用例全部通过 | 8 秒 |
+| `scripts/devenv.sh test:int`（后端集成） | 8 个套件、97 个用例全部通过 | 34 秒 |
+| `scripts/devenv.sh acceptance`（API 验收） | 5 个套件、10 个用例全部通过 | 73 秒 |
+| `scripts/devenv.sh fe:check` | 类型检查通过；限定范围 lint 0 错误、0 警告；vitest 6 个文件、37 个用例通过；生产构建成功 | 32 秒 |
+| 全量 lint 基线比较（计划 002 的 `lint-baseline-check.sh`） | 后端问题文件 12 个（17 个错误），前端 37 个（62 个错误、26 个警告）；都是计划 002 基线的子集，资源工单范围内为 0 | 9 秒 |
+| 后端项目自有目录的 lint | `src/modules/resource-ticket`、`src/modules/mock-cloud`、`src/worker*.ts`、`src/migrations/1795*.ts` 与 `test`，共 90 个文件，0 错误、0 警告 | 4 秒 |
+
+这些数字是本计划的回归基线。后续单元的测试数只增不减，全量 lint 的问题文件集合保持为基线的子集。
+
+### 1.2 执行期核实
+
+| 事项 | 结论 | 依据 |
+| --- | --- | --- |
+| `Job#discard` 的类型 | bull 4.16.5 自带声明 `discard(): Promise<void>`，可直接调用。 | `node_modules/bull/index.d.ts:283` |
+| 更新是否刷新 `updated_at` | 会刷新。TypeORM 0.3.22 的 QueryBuilder 更新总会附加 `updated_at = CURRENT_TIMESTAMP`，写入整秒值。直接改值的 SQL 由列定义的 `ON UPDATE CURRENT_TIMESTAMP(6)` 刷新到微秒。值不变的空更新不刷新。U4 每处理一行都写 `last_reconciled_at`，所以被检查过的行会在最小年龄窗口内退出候选集。整秒截断使最小年龄最多提前约 1 秒。 | `UpdateQueryBuilder.js:401`；开发库内回滚事务的读回（`u1-updated-at-readback.log`） |
+| 按 CI 的方式只起 mysql 与 redis | mysql 映射到 `127.0.0.1:13307`，redis 映射到 `127.0.0.1:16379`。未设置 `QY_DB_PASSWORD`、`QY_REDIS_PASSWORD` 时，口令取 compose 的默认值。 | `docker-compose.yml` |
+| worker 容器内的 `/tmp` | `TMPDIR=/tmp`，没有单独挂载，位于容器可写层内。同一容器重启后文件仍在，所以 U16 要在启动时先删除心跳文件。 | 容器内的 `mount` 与 `df` |
+| 令牌注销与 Redis 故障 | 注销时把令牌写入 Redis 键 `token:blacklist:<令牌>`，过期时间为令牌的剩余有效期，并删除库中的签发记录或禁用该用户。全局守卫对白名单以外的每个请求，都先查询这个键。Redis 客户端没有自定义重试与命令超时：Redis 停机时，命令在重连期间排队，约 20 次重试后报错；Redis 被挂起时，命令一直等待回复。两种情况下请求都不会得到 2xx，与 AE13 的断言一致，实测见 U12。 | `auth.service.ts` 的 `clearLoginStatus`、`jwt-auth.guard.ts:77`、`shared/redis/redis.module.ts` |
+| Fastify 下的 Nest 中间件 | 可行。中间件结束响应后，`@fastify/middie` 引擎检测到 `res.writableEnded` 就不再继续，守卫与控制器都不执行。全局前缀由 `@nestjs/core` 的 `RouteInfoPathExtractor` 加到中间件路径上，注册 `healthz` 即匹配 `/api/healthz`。KTD12 的首选方案成立，不需要备选方案。 | `@fastify/middie/lib/engine.js`、`@nestjs/core/middleware/route-info-path-extractor.js`（platform-fastify 与 core 11.0.13、fastify 5.2.2、middie 9.0.3） |
+| api 启动耗时 | 重启后 2 秒端口可连，5 秒时健康检查首次通过（检查间隔 5 秒，后者有 5 秒粒度）。U10 把启动容忍定为 `start_period: 30s`。 | `u1-baseline-summary.txt` |
+| 以项目自有目录作为 lint 输入 | 后端 90 个文件，0 错误、0 警告（见 1.1）。U14 的限定范围 lint 可以按目录设为零容忍。 | 同上 |
+
+### 1.3 依赖漏洞
+
+在 npm 官方源下运行 `pnpm audit --prod` 的结果：
+
+| 包 | 严重 | 高危 | 中危 | 低危 | 公告合计 |
+| --- | --- | --- | --- | --- | --- |
+| backend | 7 | 119 | 105 | 14 | 213 |
+| frontend | 0 | 4 | 4 | 0 | 8 |
+
+严重级别的公告涉及 `handlebars`、`sha.js`、`form-data`、`liquidjs` 与 `@fastify/middie`。高危公告包括 `fastify` 5.2.2（修复版本为 5.12.2）、`@fastify/busboy`、`nodemailer` 与 `systeminformation`；前端是 `xlsx`、`lodash` 与 `defu`。完整清单见 `u1-audit-summary.txt`。
+
+这些依赖都来自上游 `backend/`、`frontend/` 的依赖声明与锁文件，升级要改上游文件，所以按 KTD1 写入上线前置清单（U15）。现在已经有高危与严重漏洞，按 KTD15，U14 为前后端各建一份依赖漏洞基线，只对基线之外的新公告失败。
+
+`@fastify/middie` 有 4 条公告：GHSA-cxrg-g7r8-w69p、GHSA-8p85-9qpw-fwgw、GHSA-72c6-fx6q-fr5w 与 GHSA-v9ww-2j6r-98q6。它们都属于"特制路径让中间件不执行，路由仍然命中处理器"一类，攻击前提是中间件承担鉴权。本计划的探针中间件不承担鉴权：它只直接回复探针响应，从不放行到后续处理器。被绕过时，请求会落到没有对应路由的 404，所以这些公告不构成探针设计的安全缺口。上游也没有用路径作用域的中间件做鉴权。升级 middie 同样属于上游依赖，写入清单。
+
+### 1.4 密钥扫描
+
+用 gitleaks 8.24.3（gitleaks-action v3.0.0 的默认版本）扫描全部分支的 53 个提交，命中 10 处，全部判定为误报：
+
+- **位置**：都在上游 nest-admin 的 subtree 导入提交 `dbc6000` 中的演示库 SQL 转储里，当前树中的路径为 `backend/deploy/sql/nest_admin.sql`，第 711–715 行与第 737–741 行。
+- **内容**：`user_access_tokens` 与 `user_refresh_tokens` 两张表的数据，是 2024 年 2 月为上游 1 号用户签发的令牌，库内到期时间为 2024-02 至 2024-03。
+- **为何不构成风险**：本项目的 compose、脚本与迁移都不加载这份转储，上游初始化迁移也不写入令牌行；全局守卫只接受写入本库 `user_access_tokens` 的令牌。开发环境的 JWT 密钥在被 Git 忽略的 `backend/.env.development` 中，不在仓库里。
+
+处理方式：U14 在 `.gitleaks.toml` 中按路径放行这份转储，并注明原因。没有发现真实密钥，停止条件 4 不触发。
+
+### 1.5 对后续单元的影响
+
+- U4：被检查过的行会因 `updated_at` 刷新，在最小年龄窗口内退出候选集；测试按这个行为断言。
+- U10：采用中间件方案，`start_period` 定为 30 秒。
+- U14：建前后端依赖漏洞基线；在 `.gitleaks.toml` 中放行上游演示转储；gitleaks 固定为 8.24.3；限定范围 lint 按项目自有目录零容忍。
+- U15：清单补充上游依赖漏洞的升级事项，含 `fastify`、`@fastify/middie`、`handlebars` 等。
+- U16：心跳文件在启动时先删除。
