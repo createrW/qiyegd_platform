@@ -407,3 +407,39 @@
 - **与计划的差异**：
   - 首次心跳失败时启动直接失败（以 1 退出、交给重启策略），而不是带着失败的心跳继续运行。理由：首次心跳是计划 KTD13 所说的启动的一部分，Redis 不可用时队列也无法就绪。
   - 启动失败与进程级异常的日志包含 `errorMessage`（截断到 200 字）。启动失败多为配置或依赖问题，只有错误类别不足以定位。
+
+## 12. worker 快照与运维概览（U11）
+
+- **改动**：
+  - worker 快照：每次心跳在同一个 MULTI 里写入 `res:worker:snapshot:<WORKER_ID>`（JSON，过期时间与心跳相同），内容为：
+    - 队列深度：新增 `ProvisionQueueService.jobCounts()`，经 Redis 等待上限读取 bull `getJobCounts`；
+    - 对账器最近一次与最近一次成功扫描的统计。
+    - 读取队列计数失败时快照的队列部分为 null，记 `heartbeat.queue_counts_failed`，心跳照常。
+    - 关闭时同时删除快照键。
+  - `WorkerStatusService.overview()` 在等待上限内一并读取在线状态与各快照；`/meta` 仍走原来的 `status()`，口径不变。
+  - 新增 `GET /api/res/ops/summary`，由 `ops/ops.controller.ts` 与 `ops/ops-summary.service.ts` 实现，挂在已注册的 `ResourceTicketModule` 内：
+    - 控制器复用权限码 `res:ticket:track`；服务层只放行数据范围为全部的角色，其余返回 2004。
+    - 数据库部分（时长按数据库时钟）：各状态工单数、待审批数与最久等待秒数、各活动状态的轮次数与其中最久一轮的秒数、近 15 分钟失败的轮次数、被暂停对账的轮次（总数加最多 20 条编号）、即将到期与已到期数。
+    - Redis 部分：在线 worker 数、最近心跳时间、队列深度（各快照取最大值）、最近一次成功对账时间与各快照。Redis 部分失败或超时时为 null、`redisAvailable=false`，并记 `ops.redis_part_failed`。
+    - 只返回计数、时长与编号。
+  - README 接口表与架构说明（接口清单、第 10 节）已同步。
+- **先失败后通过**：
+  - 临时去掉写快照的那条 SET：心跳单测 2 个与快照集成用例失败；
+  - 临时去掉服务层的数据范围检查：权限用例失败。
+  - 随后两个文件按备份还原，SHA-256 一致。
+- **测试**（各项开始时负载 2.3–3.7，没有重跑）：
+  - `scripts/devenv.sh test`：19 个套件、214 个用例通过，新增心跳快照 2 个：快照与心跳同一个 MULTI、过期时间相同；队列计数失败时快照照写且队列部分为 null。
+  - `scripts/devenv.sh test:int`：10 个套件、145 个用例通过，新增 `ops-summary.int-spec.ts` 4 个：
+    - covers AE10：造了各状态工单、三种活动轮次、一条被暂停对账的轮次、近期与较早的失败轮次、2 天后到期与已到期的工单，计数与时长都对（时长容差 60 秒）；响应里没有申请人、用途说明与错误原文。
+    - 权限：审计员与管理员可用，主管与员工 2004。
+    - 快照：真实的心跳服务写入后，概览读到在线数、队列深度与最近成功对账时间；`/meta` 的 `status()` 仍只按心跳键计数。
+    - Redis 部分失败：数据库部分照常，`redisAvailable=false`，日志记了错误类别。
+  - `scripts/devenv.sh build` 后的 API 验收：6 个套件、12 个用例通过。新增 `ops-summary.acc-spec.ts`，在带真实鉴权守卫的运行栈上验证：
+    - 管理员与审计员 200，响应顶层只有 7 个约定字段，带至少一个在线 worker 的快照与队列深度；
+    - 主管 2004；员工被权限码拦截，返回 1102。
+  - 运行栈摘录：以管理员调用一次，worker 标识替换为占位符，原文见 `2026-11-28-production-readiness-logs/u11-ops-summary-excerpt.json`。当时运行栈库里有 60 张待审批（最久约 2.8 小时，多为测试留下）、312 张已开通、近 15 分钟 7 个失败轮次、5 张即将到期；1 个在线 worker，最近一次成功对账在 5 秒前。
+    - 队列深度里 `failed: 165`，是 bull 按 `removeOnFail: 500` 保留的历史失败 job，多来自测试中的失败模式，不代表积压。
+  - 项目自有目录 lint 门禁：111 个文件，0 错误 0 警告。第一次运行报了 2 个导入顺序错误，修正后重跑门禁、单测与集成测试全量（145 个），都通过。
+- **与计划的差异**：
+  - 计划文件清单外新增了 `ops/worker-snapshot.ts`（快照类型，worker 与 api 共用），并修改了 `queue/provision-queue.service.ts`（新增 `jobCounts`），沿用队列服务统一施加 Redis 等待上限的做法。
+  - "员工被权限码拦截"由 API 验收在运行栈上验证。集成测试的测试模块不含上游 RBAC 守卫，在服务层员工同样得到 2004。

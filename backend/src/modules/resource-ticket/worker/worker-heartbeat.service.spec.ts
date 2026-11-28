@@ -23,13 +23,24 @@ describe('worker 心跳与心跳文件（计划 003 KTD12）', () => {
   let lines: string[]
   let service: WorkerHeartbeatService | null
 
+  const DEPTH = { waiting: 2, active: 1, delayed: 3, failed: 0 }
+  const SCAN = { finishedAt: '2026-11-28T10:00:00.000Z', scanned: 4, healthy: 4, requeued: 0, failed: 0, deferred: 0, errors: 0, quarantined: 0, aborted: false, durationMs: 12 }
+  let queue: { jobCounts: jest.Mock }
+  let reconciler: { scanStats: jest.Mock }
+
   function create(redis: ReturnType<typeof fakeRedis>, overrides: { heartbeatFile?: string, redisOpTimeoutMs?: number } = {}): WorkerHeartbeatService {
     const config = { ...loadResTicketConfig({}), heartbeatFile: file, redisOpTimeoutMs: 200, ...overrides }
-    service = new WorkerHeartbeatService(redis as never, 'test-host:1:abcdef', config)
+    service = new WorkerHeartbeatService(redis as never, 'test-host:1:abcdef', config, queue as never, reconciler as never)
     return service
   }
 
+  /** 写入快照键的那次 SET 的值 */
+  const snapshotWritten = (redis: ReturnType<typeof fakeRedis>) =>
+    JSON.parse(redis.chain.set.mock.calls.find(([key]) => key === 'res:worker:snapshot:test-host:1:abcdef')![1] as string)
+
   beforeEach(async () => {
+    queue = { jobCounts: jest.fn(async () => DEPTH) }
+    reconciler = { scanStats: jest.fn(() => ({ last: SCAN, lastSuccessful: SCAN })) }
     dir = await fs.mkdtemp(path.join(tmpdir(), 'res-heartbeat-'))
     file = path.join(dir, 'res-worker-heartbeat')
     lines = []
@@ -106,6 +117,29 @@ describe('worker 心跳与心跳文件（计划 003 KTD12）', () => {
     expect(events()).toEqual([expect.stringMatching(/^event=heartbeat\.file_failed workerId=test-host:1:abcdef errorClass=Error:ENOENT op=write src=WorkerHeartbeatService$/)])
   })
 
+  it('计划 003 KTD11：同一个 MULTI 里写入快照，含队列深度与对账器最近的扫描统计，过期时间与心跳相同', async () => {
+    const redis = fakeRedis(async () => OK)
+    await create(redis).beat()
+    expect(redis.chain.set).toHaveBeenCalledWith('res:worker:snapshot:test-host:1:abcdef', expect.any(String), 'EX', 15)
+    expect(snapshotWritten(redis)).toEqual({
+      workerId: 'test-host:1:abcdef',
+      at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      queue: DEPTH,
+      reconcile: { last: SCAN, lastSuccessful: SCAN },
+    })
+    expect(redis.multi).toHaveBeenCalledTimes(1)
+  })
+
+  it('计划 003 KTD11：队列计数读取失败时快照的队列部分为 null，心跳与心跳文件照常写入', async () => {
+    queue.jobCounts.mockRejectedValue(new Error('connect ECONNREFUSED redis:6379'))
+    const redis = fakeRedis(async () => OK)
+    await create(redis).beat()
+    expect(snapshotWritten(redis).queue).toBeNull()
+    expect(redis.chain.set).toHaveBeenCalledWith('res:worker:heartbeat:test-host:1:abcdef', expect.any(String), 'EX', 15)
+    expect(existsSync(file)).toBe(true)
+    expect(events()).toEqual([expect.stringMatching(/^event=heartbeat\.queue_counts_failed workerId=test-host:1:abcdef errorClass=Error src=WorkerHeartbeatService$/)])
+  })
+
   it('关闭时删除心跳文件与在线键', async () => {
     const redis = fakeRedis(async () => OK)
     const heartbeat = create(redis)
@@ -114,6 +148,6 @@ describe('worker 心跳与心跳文件（计划 003 KTD12）', () => {
 
     await heartbeat.onApplicationShutdown()
     expect(existsSync(file)).toBe(false)
-    expect(redis.del).toHaveBeenCalledWith('res:worker:heartbeat:test-host:1:abcdef')
+    expect(redis.del).toHaveBeenCalledWith('res:worker:heartbeat:test-host:1:abcdef', 'res:worker:snapshot:test-host:1:abcdef')
   })
 })

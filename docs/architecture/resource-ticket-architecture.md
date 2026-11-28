@@ -189,6 +189,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 - compose 中 worker 的健康检查判断心跳文件 30 秒内被更新过（`interval` 5 秒、`timeout` 3 秒、`retries` 2、`start_period` 60 秒），心跳停止后 30–40 秒转为 unhealthy；`stop_grace_period` 30 秒。不健康只用于可见性，compose 不会因此重启容器。
 - 启动（`worker/worker-bootstrap.ts`）：从创建应用上下文（含首次心跳）到队列就绪必须在 `RES_WORKER_STARTUP_TIMEOUT_MS`（缺省 60 秒）内完成，超时或启动抛错都记录结构化日志后以 1 退出；未处理的拒绝与未捕获异常同样记录后以 1 退出，交给重启策略拉起。启动阶段的日志直接写标准错误，因为应用日志器接管之前的日志会被缓存。
 - 关闭：对账器在数据库与队列连接关闭之前（`beforeApplicationShutdown`）清除定时器、不再启动新扫描，并等进行中的扫描结束，最多 10 秒；超时只记日志，未完成的行事务由数据库回滚，下次启动后重新对账。
+- 快照（KTD11）：每次心跳在同一个 MULTI 里写 `res:worker:snapshot:<WORKER_ID>`（JSON，过期时间与心跳相同），含队列深度（bull `getJobCounts`，经 Redis 等待上限）与对账器最近一次、最近一次成功扫描的统计；读取队列计数失败时快照的队列部分为 null，心跳照常。`/meta` 仍只按心跳键判定在线，口径不变；运维概览读取快照，队列深度取各快照的最大值。
 
 ## 11. 接口清单
 
@@ -210,6 +211,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | `POST /:id/reject` | `res:ticket:approve` | 驳回（携带 `version`，意见 2–500 字必填） |
 | `POST /:id/retry` | `res:ticket:retry` | 手动重试（携带 `expectedRound`） |
 | `POST /:id/reset-rounds` | `res:ticket:retry` | 重置轮次（计划 003 KTD5）：复用重试的权限码，领域层只放行管理员，且要求开通失败、有效轮次已用尽；携带 `version` 与原因（2–500 字）；`round_credit` 设为 `current_round`，写 `ROUNDS_RESET` 事件，不自动入队 |
+| `GET /api/res/ops/summary` | `res:ticket:track` | 运维概览（计划 003 KTD11）：服务层只放行数据范围为全部的角色（管理员、审计员），主管返回 2004，员工被权限码拦截（1102）。数据库部分与 Redis 部分分开读取，Redis 部分失败或超时时 `redisAvailable=false`、`workers=null`，仍返回数据库部分；时长按数据库时钟计算，只返回计数、时长与编号 |
 
 模拟云接口（仅 `MOCK_CLOUD_ENABLED=true` 时注册；`NODE_ENV=production` 时开启会使 api 与 worker 拒绝启动，内部令牌头 `x-mock-cloud-token`，跳过 JWT 与限流，返回厂商风格原始 JSON 与真实 HTTP 状态）：`POST /api/mock-cloud/v1/instances`。
 

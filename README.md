@@ -303,6 +303,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 | `POST /:id/retry` | 手动重试，携带 `expectedRound` |
 | `POST /:id/reset-rounds` | 重置轮次（仅管理员，轮次用尽时可用），携带 `version` 与原因 |
 | `GET /export`、`GET /export-logs` | 导出 CSV、导出记录 |
+| `GET /api/res/ops/summary` | 运维概览（仅管理员与审计员）：各状态工单数、最久待审批时长、各活动状态最久的轮次、近 15 分钟失败的轮次、被暂停对账的轮次、即将到期与已到期数、在线 worker 与队列深度；只含计数、时长与编号 |
 
 提交申请的请求体示例：
 

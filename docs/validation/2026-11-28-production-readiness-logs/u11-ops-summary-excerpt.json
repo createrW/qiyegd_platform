@@ -1,0 +1,101 @@
+{
+  "http": 200,
+  "code": 200,
+  "data": {
+    "generatedAt": "2026-11-28T13:43:24.694Z",
+    "tickets": {
+      "PENDING_APPROVAL": 60,
+      "REJECTED": 11,
+      "WITHDRAWN": 13,
+      "PROVISIONING": 0,
+      "PROVISIONED": 312,
+      "PROVISION_FAILED": 11
+    },
+    "approval": {
+      "pending": 60,
+      "oldestWaitingSeconds": 10014
+    },
+    "executions": {
+      "active": [
+        {
+          "status": "QUEUED",
+          "count": 0,
+          "oldestSeconds": null
+        },
+        {
+          "status": "RUNNING",
+          "count": 0,
+          "oldestSeconds": null
+        },
+        {
+          "status": "RETRY_WAIT",
+          "count": 0,
+          "oldestSeconds": null
+        }
+      ],
+      "failedRecently": {
+        "windowMinutes": 15,
+        "count": 7
+      },
+      "quarantined": {
+        "total": 0,
+        "items": []
+      }
+    },
+    "expiry": {
+      "warningDays": 3,
+      "expiringSoon": 5,
+      "expired": 0
+    },
+    "redisAvailable": true,
+    "workers": {
+      "online": 1,
+      "lastSeenAt": "2026-11-28T13:43:24.326Z",
+      "queueDepth": {
+        "waiting": 0,
+        "active": 0,
+        "delayed": 0,
+        "failed": 165
+      },
+      "lastSuccessfulReconcileAt": "2026-11-28T13:43:19.287Z",
+      "snapshots": [
+        {
+          "workerId": "<worker-1>",
+          "at": "2026-11-28T13:43:24.326Z",
+          "queue": {
+            "waiting": 0,
+            "active": 0,
+            "delayed": 0,
+            "failed": 165
+          },
+          "reconcile": {
+            "last": {
+              "finishedAt": "2026-11-28T13:43:19.287Z",
+              "scanned": 0,
+              "healthy": 0,
+              "requeued": 0,
+              "failed": 0,
+              "deferred": 0,
+              "errors": 0,
+              "quarantined": 0,
+              "aborted": false,
+              "durationMs": 10
+            },
+            "lastSuccessful": {
+              "finishedAt": "2026-11-28T13:43:19.287Z",
+              "scanned": 0,
+              "healthy": 0,
+              "requeued": 0,
+              "failed": 0,
+              "deferred": 0,
+              "errors": 0,
+              "quarantined": 0,
+              "aborted": false,
+              "durationMs": 10
+            }
+          }
+        }
+      ]
+    }
+  }
+}

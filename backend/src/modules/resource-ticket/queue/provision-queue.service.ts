@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { JobStatus, Queue } from 'bull'
 
 import { ResLog } from '../observability/res-log'
+import { QueueDepth } from '../ops/worker-snapshot'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { PROVISION_JOB, PROVISION_JOB_KEEP, PROVISION_QUEUE, ProvisionJobData, provisionJobId } from '../resource-ticket.constants'
 import { withRedisTimeout } from './redis-timeout'
@@ -51,6 +52,14 @@ export class ProvisionQueueService {
         }
       }
       return this.add(executionId, attempts)
+    })
+  }
+
+  /** 队列各状态的 job 数，写入 worker 快照（计划 003 KTD11）；受 Redis 等待上限约束，失败以 RedisOpError 抛出 */
+  async jobCounts(): Promise<QueueDepth> {
+    return withRedisTimeout('jobCounts', this.config.redisOpTimeoutMs, async () => {
+      const counts = await this.queue.getJobCounts()
+      return { waiting: counts.waiting, active: counts.active, delayed: counts.delayed, failed: counts.failed }
     })
   }
 

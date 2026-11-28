@@ -2,6 +2,8 @@ import { Inject, Module, OnModuleInit } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 
 import { RES_TICKET_ENTITIES } from './entities'
+import { OpsSummaryService } from './ops/ops-summary.service'
+import { OpsController } from './ops/ops.controller'
 import { ProbeModule } from './ops/probe.module'
 import { ProvisionQueueModule } from './queue/provision-queue.module'
 import { assertTimingInvariants, RES_TICKET_CONFIG, ResTicketConfig } from './resource-ticket.config'
@@ -17,7 +19,7 @@ import { TicketController } from './ticket.controller'
 @Module({
   // ProbeModule 注册 /api/healthz 与 /api/readyz 两条探针（计划 003 KTD12）
   imports: [TypeOrmModule.forFeature(RES_TICKET_ENTITIES), ProvisionQueueModule, ProbeModule],
-  controllers: [TicketController],
+  controllers: [TicketController, OpsController],
   providers: [
     TicketActorService,
     TicketQueryService,
@@ -25,6 +27,7 @@ import { TicketController } from './ticket.controller'
     TicketEventService,
     TicketExportService,
     WorkerStatusService,
+    OpsSummaryService,
   ],
   exports: [TicketActorService, TicketQueryService, TicketEventService],
 })
