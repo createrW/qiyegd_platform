@@ -102,6 +102,9 @@
                 </a-descriptions-item>
                 <a-descriptions-item label="内网 IP">{{ ticket!.instanceIp }}</a-descriptions-item>
                 <a-descriptions-item label="完成时间">{{ formatTimeOrDash(ticket!.finishedAt) }}</a-descriptions-item>
+                <a-descriptions-item v-if="ticket!.expiresAt" label="到期时间">
+                  <span data-testid="expires-at">{{ expiryLabel }}</span>
+                </a-descriptions-item>
               </a-descriptions>
               <a-empty v-else :image="simpleImage" description="尚未开通" />
             </a-card>
@@ -144,6 +147,9 @@
   import {
     ACTION_LABELS,
     ACTION_PERMS,
+    DEFAULT_EXPIRY_WARNING_DAYS,
+    expiryOf,
+    expiryText,
     failureDescriptionOf,
     formatTimeOrDash,
     osImageLabel,
@@ -204,6 +210,12 @@
   });
 
   const failureDescription = computed(() => (ticket.value ? failureDescriptionOf(ticket.value) : ''));
+  /** 实例到期的剩余天数（计划 003 KTD6）：详情只显示剩余天数，不需要“即将到期”的阈值，按缺省值计算即可 */
+  const expiryLabel = computed(() => {
+    const expiresAt = ticket.value?.expiresAt;
+    const remaining = expiryText(expiryOf(expiresAt, Date.now(), DEFAULT_EXPIRY_WARNING_DAYS));
+    return `${formatTimeOrDash(expiresAt)}（${remaining}）`;
+  });
 
   function stopPolling() {
     if (timer) clearTimeout(timer);

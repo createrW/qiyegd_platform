@@ -151,6 +151,8 @@ scripts/devenv.sh demo --reset
 | `RES_QUEUE_LOCK_MS`（15000）、`RES_QUEUE_STALLED_INTERVAL_MS`（5000） | bull 锁时长与 stalled 检查间隔 |
 | `RES_RECONCILE_INTERVAL_MS`（15000）、`RES_RECONCILE_MIN_AGE_MS`（20000） | 对账扫描间隔与最小年龄 |
 | `RES_REDIS_OP_TIMEOUT_MS`（3000） | 入队与对账补投等待 Redis 的上限，必须小于执行租约 |
+| `RES_RECONCILE_FAILURE_LIMIT`（5）、`RES_REQUEUE_LIMIT`（5） | 同一轮次对账连续失败多少次后暂停对它的对账；同一轮次最多补投几次，超过即按失败收尾 |
+| `RES_EXPIRY_WARNING_DAYS`（3） | 已开通资源剩余天数不超过该值时，列表标记“即将到期” |
 | `RES_EXPORT_MAX_ROWS`（5000） | 单次导出行数上限 |
 | `MOCK_CLOUD_ENABLED`（false）、`MOCK_CLOUD_TOKEN`、`MOCK_CLOUD_BASE_URL`（`http://api:7001`） | 模拟云开关、内部令牌（至少 32 位）、worker 调用地址；`NODE_ENV=production` 时开启即拒绝启动 |
 | `MOCK_CLOUD_TIMEOUT_DELAY_MS`（6500） | `timeout` 模式下模拟云的响应延迟，必须介于调用超时与“调用超时加退避基数”之间 |
@@ -231,7 +233,7 @@ colima delete --profile qiyegd --data    # 彻底移除虚拟机及其中的数�
 
 </details>
 
-**5. 审计追踪与导出。** 用 `auditor` 登录，进入“工单追踪”。可以按申请人、部门、状态与提交时间筛选；列表展示状态、当前轮次与最近错误，右上角显示执行器是否在线；“导出 CSV”会留下导出记录。
+**5. 审计追踪与导出。** 用 `auditor` 登录，进入“工单追踪”。可以按申请人、部门、状态与提交时间筛选；列表展示状态、当前轮次与最近错误，已开通的工单另显示剩余天数（剩余不超过 3 天标“即将到期”、过期标“已到期”，悬停可看具体到期时间），右上角显示执行器是否在线；“导出 CSV”会留下导出记录。
 
 ![工单追踪：审计员视角下的全部工单][shot-track]
 
@@ -289,7 +291,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /meta` | 当前用户的提交资格、数据范围、轮次上限与执行器状态 |
+| `GET /meta` | 当前用户的提交资格、数据范围、轮次上限、到期提醒天数与执行器状态 |
 | `GET /mine`、`GET /approvals`、`GET /` | 我的申请、审批队列、工单追踪 |
 | `GET /:id` | 详情：工单、审批、执行轮次与尝试、事件 |
 | `POST /` | 提交，按 `clientRequestId` 幂等 |

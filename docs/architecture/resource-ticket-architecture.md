@@ -182,11 +182,11 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
-| `GET /meta` | 仅登录 | 提交资格与原因、数据范围、轮次上限、执行器状态、部门选项（仅 ALL 范围）、枚举标签 |
+| `GET /meta` | 仅登录 | 提交资格与原因、数据范围、轮次上限、到期提醒天数 `expiryWarningDays`（计划 003 KTD6）、执行器状态、部门选项（仅 ALL 范围）、枚举标签 |
 | `GET /mine` | `res:ticket:list` | 我的申请 |
 | `GET /approvals` | `res:ticket:approval` | 审批队列（本部门他人提交、默认待审批） |
 | `GET /` | `res:ticket:track` | 工单追踪（按调用者范围；筛选：状态、申请人、提交时间区间、部门） |
-| `GET /export` | `res:ticket:export` | 导出 CSV（UTF-8 BOM、公式前缀转义、行数上限）；失败时返回 JSON 业务码 |
+| `GET /export` | `res:ticket:export` | 导出 CSV（UTF-8 BOM、公式前缀转义、行数上限；计划 003 在末尾追加“到期时间”列，既有列不变）；失败时返回 JSON 业务码 |
 | `GET /export-logs` | `res:ticket:export` | 导出日志（仅 ALL 范围） |
 | `GET /:id` | `res:ticket:read` | 详情：工单、审批、执行轮次与尝试、事件 |
 | `POST /` | `res:ticket:create` | 提交（`clientRequestId` 幂等） |

@@ -6,6 +6,9 @@ import {
   ACTION_PERMS,
   businessReaction,
   describeEvent,
+  EXPIRY_TAG_META,
+  expiryOf,
+  expiryText,
   exportFailureMessage,
   failureDescriptionOf,
   newClientRequestId,
@@ -130,6 +133,42 @@ describe('资源工单前端逻辑（U11）', () => {
       detail: { reason: '云平台配置已修复', version: 6, before: { currentRound: 3, roundCredit: 0 }, after: { currentRound: 3, roundCredit: 3 } },
     };
     expect(describeEvent(reset)).toBe('原因：云平台配置已修复（轮次额度 0 → 3）');
+  });
+
+  it('计划 003 KTD6：到期状态按剩余时长计算，剩余天数向上取整；没有到期时间为“无”', () => {
+    const DAY = 86_400_000;
+    const now = Date.parse('2026-11-28T00:00:00.000Z');
+    const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+    expect(expiryOf(at(7 * DAY), now, 3)).toEqual({ state: 'normal', daysLeft: 7 });
+    expect(expiryOf(at(3 * DAY), now, 3)).toEqual({ state: 'soon', daysLeft: 3 });
+    expect(expiryOf(at(3 * DAY + 1), now, 3)).toEqual({ state: 'normal', daysLeft: 4 });
+    expect(expiryOf(at(1), now, 3)).toEqual({ state: 'soon', daysLeft: 1 });
+    expect(expiryOf(at(0), now, 3)).toEqual({ state: 'expired', daysLeft: 0 });
+    expect(expiryOf(at(-5 * DAY), now, 3)).toEqual({ state: 'expired', daysLeft: 0 });
+    expect(expiryOf(null, now, 3)).toEqual({ state: 'none', daysLeft: null });
+    expect(expiryOf('不是时间', now, 3)).toEqual({ state: 'none', daysLeft: null });
+
+    expect(expiryText(expiryOf(at(30 * DAY), now, 3))).toBe('剩余 30 天');
+    expect(expiryText(expiryOf(at(-1), now, 3))).toBe('已到期');
+    expect(expiryText(expiryOf(null, now, 3))).toBe('-');
+    expect(EXPIRY_TAG_META).toEqual({ soon: { label: '即将到期', color: 'orange' }, expired: { label: '已到期', color: 'red' } });
+  });
+
+  it('计划 003 KTD6：到期状态与时区无关——同一时刻的 UTC 与东八区写法、以及进程时区为 UTC 或 Asia/Shanghai 时结果一致', () => {
+    const now = Date.parse('2026-11-28T00:00:00.000Z');
+    expect(expiryOf('2026-11-30T12:00:00.000+08:00', now, 3)).toEqual(expiryOf('2026-11-30T04:00:00.000Z', now, 3));
+    const originalTz = process.env.TZ;
+    try {
+      const results = ['UTC', 'Asia/Shanghai'].map((tz) => {
+        process.env.TZ = tz;
+        return expiryOf('2026-11-30T04:00:00.000Z', now, 3);
+      });
+      expect(results[0]).toEqual({ state: 'soon', daysLeft: 3 });
+      expect(results[1]).toEqual(results[0]);
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
   });
 
   it('计划 003 KTD5：重置轮次复用重试的按钮权限码，与后端 @Perm 一致', () => {

@@ -48,6 +48,8 @@ export interface TicketView {
   submittedAt: string;
   decidedAt: string | null;
   finishedAt: string | null;
+  /** 资源到期时间（开通成功时写入）；剩余天数与是否即将到期按当前时间计算 */
+  expiresAt: string | null;
   updatedAt: string;
   terminal: boolean;
   allowedActions: TicketAction[];
@@ -123,6 +125,8 @@ export interface TicketMeta {
   submitBlockedReason: { code: number; message: string } | null;
   scope: DataScope;
   maxRounds: number;
+  /** 剩余天数不超过该值时列表标记“即将到期”（后端配置，缺省 3） */
+  expiryWarningDays: number;
   worker: WorkerStatus;
   departments: { id: number; name: string }[];
   labels: Record<string, Record<string, string>>;

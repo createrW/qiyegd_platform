@@ -78,7 +78,7 @@ export class TicketController {
 
   @Get('meta')
   @AllowAnon()
-  @ApiOperation({ summary: '页面元数据：提交资格、worker 在线状态、轮次上限、枚举标签' })
+  @ApiOperation({ summary: '页面元数据：提交资格、worker 在线状态、轮次上限、到期提醒天数、枚举标签' })
   async meta(@AuthUser() user: IAuthUser) {
     const actor = await this.actors.resolve(user)
     const submit = evaluateSubmit(actor)
@@ -93,6 +93,7 @@ export class TicketController {
       submitBlockedReason: submit.ok ? null : errorBody(submit.reason),
       scope,
       maxRounds: this.config.maxRounds,
+      expiryWarningDays: this.config.expiryWarningDays,
       worker,
       departments,
       labels: {

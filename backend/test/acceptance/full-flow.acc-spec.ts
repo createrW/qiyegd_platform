@@ -31,7 +31,8 @@ describe('验收：全链路（AE13）', () => {
 
   it('员工提交 → 主管在审批队列看到并同意 → worker 开通 → 员工看到实例信息，审计员可追踪', async () => {
     const meta = await employee.get('/res/tickets/meta')
-    expect(meta.data).toMatchObject({ canSubmit: true, scope: 'SELF' })
+    // 计划 003 KTD6：到期提醒天数由后端配置经 /meta 下发，缺省 3
+    expect(meta.data).toMatchObject({ canSubmit: true, scope: 'SELF', expiryWarningDays: 3 })
     expect(meta.data.worker.online).toBe(true)
 
     const submitted = await employee.post('/res/tickets', ticketBody('验收全链路：联调环境'))
@@ -51,6 +52,8 @@ describe('验收：全链路（AE13）', () => {
     expect(detail.ticket.status).toBe('PROVISIONED')
     expect(detail.ticket.instanceId).toMatch(/^i-[0-9a-f]{16}$/)
     expect(detail.ticket.instanceIp).toMatch(/^10\./)
+    // 计划 003 KTD6（covers AE5）：到期时间 = 完成时间 + 申请天数（ticketBody 申请 7 天）
+    expect(Date.parse(detail.ticket.expiresAt) - Date.parse(detail.ticket.finishedAt)).toBe(7 * 86_400_000)
     expect(detail.approval).toMatchObject({ decision: 'APPROVED', approverName: '王经理', comment: '同意，按需使用' })
     expect(detail.executions).toHaveLength(1)
     expect(detail.executions[0]).toMatchObject({ roundNo: 1, status: 'SUCCEEDED', failedAttempts: 0 })

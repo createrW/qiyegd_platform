@@ -1,6 +1,14 @@
-import { Tooltip } from 'ant-design-vue';
+import { Tag, Tooltip } from 'ant-design-vue';
 import TicketStatusTag from './TicketStatusTag.vue';
-import { osImageLabel, specLabel, TICKET_STATUS_OPTIONS } from './constants';
+import {
+  DEFAULT_EXPIRY_WARNING_DAYS,
+  EXPIRY_TAG_META,
+  expiryOf,
+  expiryText,
+  osImageLabel,
+  specLabel,
+  TICKET_STATUS_OPTIONS,
+} from './constants';
 import type { TicketView } from '@/api/resource-ticket';
 import type { TableColumn } from '@/components/core/dynamic-table';
 import type { SchemaFormProps } from '@/components/core/schema-form';
@@ -17,6 +25,10 @@ export interface TicketColumnOptions {
   statusFilter?: boolean;
   /** 部门筛选选项：仅全部范围的调用者传入 */
   departments?: { id: number; name: string }[];
+  /** 显示“到期”列（审批队列都是待审批的工单，关闭） */
+  showExpiry?: boolean;
+  /** 到期提醒天数：取自 /meta，以函数传入，元数据加载后单元格随之重新渲染 */
+  expiryWarningDays?: () => number | undefined;
 }
 
 /** 列表页公共列；筛选字段与后端 TicketFilterDto 一致 */
@@ -112,6 +124,33 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
       customRender: ({ record }) =>
         record.currentRound ? `${record.currentRound}/${record.roundLimit}` : '-',
     },
+  );
+
+  // 计划 003 KTD6：只对已开通的工单显示；列表不轮询，剩余天数按渲染时的当前时间计算
+  if (options.showExpiry !== false) {
+    columns.push({
+      title: '到期',
+      dataIndex: 'expiresAt',
+      width: 180,
+      hideInSearch: true,
+      customRender: ({ record }) => {
+        if (record.status !== 'PROVISIONED' || !record.expiresAt) return '-';
+        const warningDays = options.expiryWarningDays?.() ?? DEFAULT_EXPIRY_WARNING_DAYS;
+        const info = expiryOf(record.expiresAt, Date.now(), warningDays);
+        const tag = info.state === 'soon' || info.state === 'expired' ? EXPIRY_TAG_META[info.state] : null;
+        return (
+          <Tooltip title={`到期时间：${formatToDateTime(record.expiresAt)}`}>
+            <span class="whitespace-nowrap" data-testid={`expiry-${record.id}`}>
+              {tag ? <Tag color={tag.color}>{tag.label}</Tag> : null}
+              {info.state === 'expired' ? null : expiryText(info)}
+            </span>
+          </Tooltip>
+        );
+      },
+    });
+  }
+
+  columns.push(
     {
       title: '最近错误',
       dataIndex: 'lastErrorCode',

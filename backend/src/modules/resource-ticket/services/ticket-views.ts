@@ -34,6 +34,8 @@ export interface TicketView {
   submittedAt: Date
   decidedAt: Date | null
   finishedAt: Date | null
+  /** 资源到期时间（计划 003 KTD6）：开通成功时写入；剩余天数与是否即将到期由前端按当前时间计算 */
+  expiresAt: Date | null
   updatedAt: Date
   terminal: boolean
   allowedActions: TicketAction[]
@@ -123,6 +125,7 @@ export function toTicketView(ticket: TicketEntity, actor: TicketActor, maxRounds
     submittedAt: ticket.submittedAt,
     decidedAt: ticket.decidedAt,
     finishedAt: ticket.finishedAt,
+    expiresAt: ticket.expiresAt,
     updatedAt: ticket.updatedAt,
     terminal: isTicketTerminal(ticket.status, ticket.currentRound, roundLimit),
     allowedActions: listAllowedActions(actor, ticket, maxRounds),

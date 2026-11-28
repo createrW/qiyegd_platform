@@ -44,6 +44,19 @@ describe('资源工单运行参数', () => {
       ])
     })
   })
+
+  describe('到期提醒天数（计划 003 KTD6）', () => {
+    it('缺省 3 天，可由 RES_EXPIRY_WARNING_DAYS 覆盖', () => {
+      expect(loadResTicketConfig({}).expiryWarningDays).toBe(3)
+      expect(loadResTicketConfig({ RES_EXPIRY_WARNING_DAYS: '7' }).expiryWarningDays).toBe(7)
+    })
+
+    it('不是正整数时读取配置即抛错；配置对象里为 0 时报告违例', () => {
+      expect(() => loadResTicketConfig({ RES_EXPIRY_WARNING_DAYS: '-1' })).toThrow('RES_EXPIRY_WARNING_DAYS 必须是正整数')
+      expect(timingViolations({ ...loadResTicketConfig({}), expiryWarningDays: 0 }))
+        .toEqual([expect.stringContaining('到期提醒天数 expiryWarningDays 必须是正整数，当前为 0')])
+    })
+  })
 })
 
 describe('模拟云生产环境禁开（计划 002 KTD1）', () => {

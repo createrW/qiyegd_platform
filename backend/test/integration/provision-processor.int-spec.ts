@@ -462,7 +462,7 @@ describe('开通执行服务（U9）', () => {
       [1, AttemptStatus.INTERRUPTED, 'worker-a:1:aaaaaa'],
       [2, AttemptStatus.RUNNING, 'worker-b:2:bbbbbb'],
     ])
-    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null })
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null, finished_at: null, expires_at: null })
 
     providerB.release({ instanceId: 'i-bbbbbbbbbbbbbbbb', privateIp: '10.0.0.2', existing: true })
     expect(await runB).toBe(ExecuteOutcome.SUCCEEDED)
@@ -482,7 +482,7 @@ describe('开通执行服务（U9）', () => {
     expect(await run).toBe(ExecuteOutcome.ABANDONED)
     expect(await executionRow(executionId)).toMatchObject({ status: ExecutionStatus.RUNNING, lease_owner: 'worker-z:9:zzzzzz:000000000000' })
     expect((await attempts(executionId))[0].status).toBe(AttemptStatus.RUNNING)
-    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null })
+    expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, instance_id: null, expires_at: null })
   })
 
   it('工单已不在开通中时跳过并且不调用 mock', async () => {
@@ -551,6 +551,47 @@ describe('开通执行服务（U9）', () => {
 
     expect(await run).toBe(ExecuteOutcome.SUCCEEDED)
     expect(await eventTypes(ticketId)).toEqual([TicketEventType.ATTEMPT_STARTED, TicketEventType.ATTEMPT_SUCCEEDED, TicketEventType.PROVISIONED])
+  })
+
+  describe('到期时间（计划 003 U8）', () => {
+    /** 到期时间减完成时间（微秒），以及完成时间距数据库当前时间（毫秒） */
+    async function expiryOf(ticketId: number): Promise<{ gapUs: number, ageMs: number }> {
+      const [rows] = await conn.query<mysql.RowDataPacket[]>(
+        'SELECT TIMESTAMPDIFF(MICROSECOND, finished_at, expires_at) AS gap, TIMESTAMPDIFF(MICROSECOND, finished_at, NOW(3)) / 1000 AS age FROM res_ticket WHERE id = ?',
+        [ticketId],
+      )
+      return { gapUs: Number(rows[0].gap), ageMs: Number(rows[0].age) }
+    }
+
+    it.each([2, 30])('covers AE5：应用时钟比数据库快 10 分钟时，申请 %i 天的工单开通后，完成与到期时间都按数据库时间写入、差值恰好是申请天数', async (days) => {
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      await conn.query('UPDATE res_ticket SET duration_days = ? WHERE id = ?', [days, ticketId])
+      // 与计划 002 AE2 相同的做法：只伪造 Date，定时器保持真实；若完成时间仍取应用时钟，差值会少 10 分钟、完成时间会落在数据库时间之后
+      jest.useFakeTimers({
+        doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      })
+      jest.setSystemTime(Date.now() + 10 * 60_000)
+      try {
+        expect(await executor.execute({ executionId, ...JOB })).toBe(ExecuteOutcome.SUCCEEDED)
+      }
+      finally {
+        jest.useRealTimers()
+      }
+      const { gapUs, ageMs } = await expiryOf(ticketId)
+      expect(gapUs).toBe(days * 86_400_000_000)
+      expect(ageMs).toBeGreaterThanOrEqual(0)
+      expect(ageMs).toBeLessThan(60_000)
+    })
+
+    it('fail 模式下自动重试的中途与本轮最终失败都不写完成与到期时间', async () => {
+      await setMockMode(conn, 'fail')
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      await failureOf(executor.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+      expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONING, expires_at: null })
+      await failureOf(executor.execute({ executionId, attemptsMade: 1, attempts: 3 }))
+      await failureOf(executor.execute({ executionId, attemptsMade: 2, attempts: 3 }))
+      expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISION_FAILED, expires_at: null })
+    })
   })
 
   describe('配置类错误立即失败且不计轮次（计划 003 U6）', () => {

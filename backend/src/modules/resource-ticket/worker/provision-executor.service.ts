@@ -278,11 +278,13 @@ export class ProvisionExecutorService {
         attemptId: claim.attemptId,
         detail: { attemptNo: claim.attemptNo, instanceId: instance.instanceId, existing: instance.existing, durationMs },
       })
+      // 完成与到期时间都取数据库时钟（计划 003 KTD6），到期时间 = 完成时间 + 申请天数，二者差值恰好是申请天数
       ticketUpdated = await this.updateTicket(manager, claim, {
         status: TicketStatus.PROVISIONED,
         instanceId: instance.instanceId,
         instanceIp: instance.privateIp,
-        finishedAt: now,
+        finishedAt: () => 'NOW(3)',
+        expiresAt: () => 'DATE_ADD(NOW(3), INTERVAL duration_days DAY)',
         lastErrorCode: null,
         lastErrorMessage: null,
       })

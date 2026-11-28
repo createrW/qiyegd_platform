@@ -39,6 +39,8 @@ export const EXPORT_HEADERS = [
   '最近错误码',
   '最近错误信息',
   '完成时间',
+  // 计划 003 KTD6：新列只追加在末尾，既有列的列头与顺序不变
+  '到期时间',
 ]
 
 const APPROVAL_LABELS: Record<string, string> = { APPROVED: '同意', REJECTED: '驳回' }
@@ -88,6 +90,7 @@ function toRow(ticket: TicketEntity, approval: TicketApprovalEntity | undefined)
     ticket.lastErrorCode ?? '',
     ticket.lastErrorMessage ?? '',
     formatTime(ticket.finishedAt),
+    formatTime(ticket.expiresAt),
   ]
 }
 

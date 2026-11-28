@@ -266,6 +266,32 @@ test('计划 003 U7（AE3 / AE4）：轮次用尽后申请人“复制再申请�
   }
 })
 
+test('计划 003 U8（AE5）：申请 2 天的工单开通后列表显示“即将到期”，申请 30 天的显示“剩余 30 天”且无标签；详情页显示到期时间', async ({ browser }) => {
+  const short = await submitTicket(aEmp1, `E2E 到期 2 天 ${Date.now()}`, aMgr, { durationDays: 2 })
+  const long = await submitTicket(aEmp1, `E2E 到期 30 天 ${Date.now()}`, aMgr, { durationDays: 30 })
+  for (const ticket of [short, long])
+    await expect.poll(async () => (await aEmp1.detail(ticket.id)).ticket.status, { timeout: 45_000 }).toBe('PROVISIONED')
+
+  const page = await signedIn(browser, 'a_emp1')
+  await openListAndWait(page, '/resource-ticket/my', /\/res\/tickets\/mine/)
+  const shortCell = page.getByTestId(`expiry-${short.id}`)
+  const longCell = page.getByTestId(`expiry-${long.id}`)
+  await expect(shortCell.locator('.ant-tag')).toHaveText('即将到期')
+  await expect(shortCell).toContainText('剩余 2 天')
+  await expect(longCell).toHaveText('剩余 30 天')
+  await expect(longCell.locator('.ant-tag')).toHaveCount(0)
+  // 鼠标悬停显示到期的具体时间
+  await shortCell.hover()
+  await expect(page.locator('.ant-tooltip:visible')).toContainText('到期时间：')
+  await screenshot(page, 'u8-01-my-list-expiry')
+
+  await openPage(page, `/resource-ticket/detail?id=${long.id}`)
+  await expect(page.getByTestId('ticket-status')).toHaveText('已开通')
+  await expect(page.getByTestId('expires-at')).toContainText('剩余 30 天')
+  await expect(page.getByTestId('expires-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（剩余 30 天）$/)
+  await screenshot(page, 'u8-02-detail-expires-at')
+})
+
 test('表单重复快速点击“提交”只生成 1 张工单', async ({ browser }) => {
   const purpose = `E2E 重复点击 ${Date.now()}`
   const page = await signedIn(browser, 'a_emp1')

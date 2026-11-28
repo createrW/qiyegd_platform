@@ -77,7 +77,7 @@
   const loadTableData = (params: LoadDataParams) => ticketMine(params);
 
   const columns: TicketColumn[] = [
-    ...ticketColumns({ onOpenDetail: actions.openDetail }),
+    ...ticketColumns({ onOpenDetail: actions.openDetail, expiryWarningDays: () => meta.value?.expiryWarningDays }),
     {
       title: '操作',
       dataIndex: 'ACTION',

@@ -62,7 +62,7 @@
   const loadTableData = (params: LoadDataParams) => ticketApprovals(params);
 
   const columns: TicketColumn[] = [
-    ...ticketColumns({ onOpenDetail: actions.openDetail, showApplicant: true, statusFilter: false }),
+    ...ticketColumns({ onOpenDetail: actions.openDetail, showApplicant: true, statusFilter: false, showExpiry: false }),
     {
       title: '操作',
       dataIndex: 'ACTION',

@@ -206,4 +206,36 @@ describe('CSV 导出与导出日志（U6）', () => {
     expect(page.items[0]).toMatchObject({ userId: USERS.aMgr.uid, userName: USERS.aMgr.name, scope: 'DEPT', rowCount: 3 })
     expect(await codeOf(exportsService.listLogs(await actorOf(USERS.aMgr), { page: 1, pageSize: 10 }))).toBe(2004)
   })
+
+  it('计划 003 KTD6：末列为“到期时间”，既有列的列头与顺序不变；只有已开通的工单有到期时间', async () => {
+    await conn.query('UPDATE res_ticket SET finished_at = ?, expires_at = ? WHERE id = ?', ['2026-11-25 10:00:00.000', '2026-12-02 10:00:00.000', ids.aEmp2Provisioned])
+    const file = await exportsService.export(await actorOf(USERS.auditor), {})
+    const [headers, ...rows] = parseCsv(file.content.slice(1))
+    expect(headers).toEqual([
+      '工单编号',
+      '申请人',
+      '申请部门',
+      '规格',
+      '操作系统镜像',
+      '使用天数',
+      '用途说明',
+      '状态',
+      '当前轮次',
+      '提交时间',
+      '审批人',
+      '审批结论',
+      '审批意见',
+      '审批时间',
+      '实例 ID',
+      '实例 IP',
+      '最近错误码',
+      '最近错误信息',
+      '完成时间',
+      '到期时间',
+    ])
+    const lastCellOf = (id: number) => rows.find(row => Number(row[0]) === id)!.at(-1)
+    expect(lastCellOf(ids.aEmp2Provisioned)).toBe('2026-12-02 10:00:00')
+    for (const id of [ids.aEmp1Tricky, ids.aMgrPending, ids.bEmp1Pending])
+      expect(lastCellOf(id)).toBe('')
+  })
 })

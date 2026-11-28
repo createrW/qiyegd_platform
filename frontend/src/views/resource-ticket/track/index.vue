@@ -135,6 +135,7 @@
       onOpenDetail: actions.openDetail,
       showApplicant: meta.value?.scope !== 'SELF',
       departments: meta.value?.scope === 'ALL' ? meta.value.departments : undefined,
+      expiryWarningDays: () => meta.value?.expiryWarningDays,
     }),
     {
       title: '操作',

@@ -74,8 +74,8 @@ export async function setMockMode(admin: Api, mode: 'success' | 'fail' | 'timeou
 }
 
 /** 由 API 提交并（可选）同意一张工单，返回工单视图 */
-export async function submitTicket(applicant: Api, purpose: string, approver?: Api): Promise<any> {
-  const submitted = await applicant.post('/res/tickets', ticketBody(purpose))
+export async function submitTicket(applicant: Api, purpose: string, approver?: Api, overrides: Record<string, unknown> = {}): Promise<any> {
+  const submitted = await applicant.post('/res/tickets', ticketBody(purpose, overrides))
   if (submitted.code !== 200)
     throw new Error(`提交失败：${submitted.code} ${submitted.message}`)
   const ticket = submitted.data.ticket

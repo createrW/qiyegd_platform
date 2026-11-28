@@ -37,6 +37,8 @@ export interface ResTicketConfig {
   reconcileFailureLimit: number
   /** 同一轮次最多补投的次数，达到后按 RECONCILE_REQUEUE_LIMIT 失败收尾（计划 003 KTD8） */
   requeueLimit: number
+  /** 已开通资源剩余天数不超过该值时显示"即将到期"（计划 003 KTD6），经 /meta 下发给前端 */
+  expiryWarningDays: number
   exportMaxRows: number
   heartbeatIntervalMs: number
   heartbeatTtlSeconds: number
@@ -80,6 +82,7 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
     reconcileBatchSize: 50,
     reconcileFailureLimit: intEnv(env, 'RES_RECONCILE_FAILURE_LIMIT', 5),
     requeueLimit: intEnv(env, 'RES_REQUEUE_LIMIT', 5),
+    expiryWarningDays: intEnv(env, 'RES_EXPIRY_WARNING_DAYS', 3),
     exportMaxRows: intEnv(env, 'RES_EXPORT_MAX_ROWS', 5000),
     heartbeatIntervalMs: 5000,
     heartbeatTtlSeconds: 15,
@@ -108,8 +111,8 @@ export function timingViolations(cfg: ResTicketConfig): string[] {
     violations.push(`mock 超时延迟 ${cfg.mockCloud.timeoutDelayMs}ms 必须介于调用超时 ${cfg.providerTimeoutMs}ms 与“超时 + 退避基数” ${cfg.providerTimeoutMs + cfg.backoffMs}ms 之间`)
   if (!(cfg.reconcileMinAgeMs > cfg.queueLockMs))
     violations.push(`对账最小年龄 ${cfg.reconcileMinAgeMs}ms 必须大于 lockDuration ${cfg.queueLockMs}ms`)
-  // 计划 003 KTD8 的两个上限：0 或负数会让候选永远为空或补投立即失败，测试覆盖值也要经过这里
-  for (const [name, value] of [['对账失败上限 reconcileFailureLimit', cfg.reconcileFailureLimit], ['补投上限 requeueLimit', cfg.requeueLimit]] as const) {
+  // 计划 003 KTD8 的两个上限与 KTD6 的到期提醒天数：0 或负数会让候选永远为空、补投立即失败或提醒失效，测试覆盖值也要经过这里
+  for (const [name, value] of [['对账失败上限 reconcileFailureLimit', cfg.reconcileFailureLimit], ['补投上限 requeueLimit', cfg.requeueLimit], ['到期提醒天数 expiryWarningDays', cfg.expiryWarningDays]] as const) {
     if (!Number.isInteger(value) || value <= 0)
       violations.push(`${name} 必须是正整数，当前为 ${value}`)
   }

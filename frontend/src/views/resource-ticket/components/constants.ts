@@ -189,6 +189,47 @@ export function failureDescriptionOf(ticket: FailureTicket): string {
   return [ticket.lastErrorMessage ?? '', configHint, nextStepHint(ticket)].filter(Boolean).join(' ');
 }
 
+/** 元数据尚未加载时使用的到期提醒天数，与后端缺省值一致 */
+export const DEFAULT_EXPIRY_WARNING_DAYS = 3;
+
+const DAY_MS = 86_400_000;
+
+export type ExpiryState = 'none' | 'normal' | 'soon' | 'expired';
+
+export interface ExpiryInfo {
+  state: ExpiryState;
+  /** 剩余天数（向上取整）；已到期为 0，没有到期时间为 null */
+  daysLeft: number | null;
+}
+
+/**
+ * 到期状态（计划 003 KTD6）：按到期时间与当前时间的差计算，剩余不超过 warningDays 天为“即将到期”，
+ * 到期时刻及之后为“已到期”。只依赖时间戳之差，结果与浏览器时区无关。
+ */
+export function expiryOf(expiresAt: string | null | undefined, now: number, warningDays: number): ExpiryInfo {
+  const expiresAtMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  if (Number.isNaN(expiresAtMs)) return { state: 'none', daysLeft: null };
+  const remainingMs = expiresAtMs - now;
+  if (remainingMs <= 0) return { state: 'expired', daysLeft: 0 };
+  return {
+    state: remainingMs <= warningDays * DAY_MS ? 'soon' : 'normal',
+    daysLeft: Math.ceil(remainingMs / DAY_MS),
+  };
+}
+
+/** 即将到期、已到期的标签：标签本身带文字，不只靠颜色区分 */
+export const EXPIRY_TAG_META: Record<'soon' | 'expired', TagMeta> = {
+  soon: { label: '即将到期', color: 'orange' },
+  expired: { label: '已到期', color: 'red' },
+};
+
+/** 剩余天数的文字；已到期时为“已到期” */
+export function expiryText(info: ExpiryInfo): string {
+  if (info.state === 'none') return '-';
+  if (info.state === 'expired') return '已到期';
+  return `剩余 ${info.daysLeft} 天`;
+}
+
 /** 瞬时错误的退避重试：最多 3 次，之后暂停自动刷新 */
 export const POLL_ERROR_RETRY_LIMIT = 3;
 
