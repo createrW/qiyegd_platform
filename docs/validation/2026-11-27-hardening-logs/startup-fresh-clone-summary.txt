@@ -1,0 +1,16 @@
+# 从零克隆验证的各步骤结果（计划 002，加固报告第 9 节）：结束时刻 步骤 退出码 用时秒数
+# 运行对象：提交 4e00292 的干净克隆，换上修复后的 scripts/devenv.sh、devenv/bootstrap.sh、devenv/git-hooks/pre-commit；全新的 colima profile qiyegd-verify
+# 时刻为宿主机本地时间（UTC-8）。运行期间宿主机负载很高，用时不作参考
+15:34:03 setup rc=0 seconds=403
+15:34:03 ps rc=0 seconds=0
+15:34:42 http-web rc=0 seconds=39
+15:34:43 http-swagger rc=0 seconds=1
+15:35:28 demo rc=0 seconds=45
+15:35:28 结束：setup ps http demo
+15:40:38 test rc=0 seconds=246
+15:43:46 test-int rc=0 seconds=188
+15:45:20 acceptance rc=0 seconds=94
+15:47:40 fe-check rc=0 seconds=140
+15:52:59 e2e rc=0 seconds=319
+15:54:30 crash-test rc=0 seconds=91
+15:54:30 结束：test test-int acceptance fe-check e2e crash-test

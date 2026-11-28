@@ -14,7 +14,7 @@ rand() {
 
 be_env=backend/.env.development
 if [ -f "$be_env" ]; then
-  echo "[bootstrap] 已存在 $be_env，跳过"
+  echo "[bootstrap] 已存在 ${be_env}，跳过"
 else
   cat >"$be_env" <<EOF
 # 由 devenv/bootstrap.sh 生成，仅用于本机隔离环境（colima profile qiyegd）；含随机密钥，勿提交。
@@ -64,7 +64,7 @@ fi
 
 fe_env=frontend/.env.development.local
 if [ -f "$fe_env" ]; then
-  echo "[bootstrap] 已存在 $fe_env，跳过"
+  echo "[bootstrap] 已存在 ${fe_env}，跳过"
 else
   cat >"$fe_env" <<'EOF'
 # 由 devenv/bootstrap.sh 生成：vite dev server 在容器内把 /api 代理到 compose 中的 api 服务。

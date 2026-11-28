@@ -4,8 +4,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROFILE=qiyegd
-export DOCKER_CONTEXT="${DOCKER_CONTEXT:-colima-$PROFILE}"
+PROFILE="${QY_COLIMA_PROFILE:-qiyegd}"
+# 始终指向本项目的虚拟机，不沿用调用方环境里的 DOCKER_CONTEXT，避免误操作别的 docker 环境
+export DOCKER_CONTEXT="colima-${PROFILE}"
+# 首次创建虚拟机时使用的规格；已存在的 profile 沿用它自己的配置
+VM_CPU="${QY_VM_CPU:-4}"
+VM_MEMORY="${QY_VM_MEMORY:-6}"
+VM_DISK="${QY_VM_DISK:-40}"
 COMPOSE=(docker compose -f "$ROOT/docker-compose.yml")
 
 log() { printf '\033[36m[devenv]\033[0m %s\n' "$*"; }
@@ -16,11 +21,35 @@ die() {
 
 in_dev() { "${COMPOSE[@]}" exec -T dev bash -lc "$*"; }
 
+# 宿主机只需要 colima、docker 命令行与 compose 插件；缺少时给出明确提示，而不是抛出一串原始报错。
+# compose 插件的检查固定用 default 上下文：本项目的上下文在虚拟机创建之前还不存在。
+require_host_tools() {
+  command -v colima >/dev/null 2>&1 || die "未找到 colima。请先安装，例如：brew install colima docker docker-compose"
+  command -v docker >/dev/null 2>&1 || die "未找到 docker 命令行。请先安装，例如：brew install docker docker-compose"
+  DOCKER_CONTEXT=default docker compose version >/dev/null 2>&1 \
+    || die "未找到 docker compose 插件。用 Homebrew 安装 docker-compose 之后，还要按它的安装提示把插件目录写入 ~/.docker/config.json 的 cliPluginsExtraDirs"
+}
+
+profile_exists() {
+  colima list 2>/dev/null | awk -v profile="$PROFILE" 'NR > 1 && $1 == profile { found = 1 } END { exit found ? 0 : 1 }'
+}
+
+# 虚拟机在运行则直接返回；已存在但停止时原样启动；不存在时按规格创建。
+# 全程带 --activate=false，不切换宿主机的全局 docker context。
 ensure_vm() {
-  if ! colima status --profile "$PROFILE" >/dev/null 2>&1; then
-    log "启动 colima profile $PROFILE（--activate=false，不切换全局 docker context）"
-    colima start --profile "$PROFILE" --activate=false
+  require_host_tools
+  if colima status --profile "$PROFILE" >/dev/null 2>&1; then
+    return 0
   fi
+  if profile_exists; then
+    log "启动已有的 colima profile ${PROFILE}（不切换全局 docker context）"
+    colima start --profile "$PROFILE" --activate=false
+  else
+    log "首次创建 colima profile ${PROFILE}：${VM_CPU} 核、${VM_MEMORY}GiB 内存、${VM_DISK}GiB 磁盘（不切换全局 docker context）"
+    colima start --profile "$PROFILE" --cpu "$VM_CPU" --memory "$VM_MEMORY" --disk "$VM_DISK" --activate=false
+  fi
+  docker context inspect "$DOCKER_CONTEXT" >/dev/null 2>&1 \
+    || die "colima 已启动，但找不到 docker context ${DOCKER_CONTEXT}；请检查 colima start 的输出"
 }
 
 ensure_infra() {
@@ -173,7 +202,7 @@ crash_test() {
   if $with_browser; then
     wait "$observer_pid" || observer_status=$?
     cat "$signal_dir/observer.log"
-    [ "$observer_status" -eq 0 ] || die "浏览器观察用例失败（退出码 $observer_status）"
+    [ "$observer_status" -eq 0 ] || die "浏览器观察用例失败（退出码 ${observer_status}）"
     log "浏览器观察用例通过"
   fi
 
@@ -329,7 +358,7 @@ redis_fault_test() {
       return
       ;;
     stop | pause | acl | all) ;;
-    *) die "未知故障模式：$mode（可选 stop、pause、acl、all、reset）" ;;
+    *) die "未知故障模式：${mode}（可选 stop、pause、acl、all、reset）" ;;
   esac
   log "若本脚本被强杀（kill -9），请运行 scripts/devenv.sh redis-fault-test reset 手动复位"
   "${COMPOSE[@]}" up -d api worker >/dev/null
@@ -349,7 +378,7 @@ usage() {
 
 环境
   setup         一键初始化：启动 VM 与基础服务 → 安装依赖 → 生成 env → 构建 → 迁移 → 演示数据 → 启动应用
-  vm            启动 colima profile qiyegd（若未运行）
+  vm            启动本项目的 colima 虚拟机；不存在时按 4 核、6GiB 内存、40GiB 磁盘创建
   up            启动基础服务（mysql/redis/dev），已构建时同时启动 api/worker/web
   down          停止并移除容器（保留数据卷）
   ps            查看服务状态
@@ -379,6 +408,11 @@ usage() {
 
 演示
   demo [--reset]  用真实 API 生成状态各异的演示工单（--reset 先清空工单数据）
+
+环境变量（可选）
+  QY_COLIMA_PROFILE   colima profile 名，默认 qiyegd
+  QY_VM_CPU、QY_VM_MEMORY、QY_VM_DISK
+                      首次创建虚拟机时的核数、内存（GiB）、磁盘（GiB），默认 4、6、40；已存在的虚拟机不受影响
 EOF
 }
 

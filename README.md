@@ -205,7 +205,9 @@ sequenceDiagram
 
 所有安装、构建、测试与服务都运行在一个**专用的 colima 虚拟机**里，宿主机不需要安装 Node、MySQL 或 Redis，端口只绑定 `127.0.0.1`。
 
-**前置**：已在 macOS 加 [colima](https://github.com/abiosoft/colima) 上验证，需要 Docker CLI 与 Compose 插件（例如 `brew install colima docker docker-compose`）。验证所用的虚拟机是 4 核、6GiB 内存。首次 `setup` 要拉取镜像并安装依赖，耗时取决于网络。
+**前置**：已在 macOS（Apple 芯片）与 [colima](https://github.com/abiosoft/colima) 0.10 上验证，需要 colima、Docker CLI 与 Compose 插件（例如 `brew install colima docker docker-compose`）。
+
+首次 `setup` 会创建一个名为 `qiyegd` 的 colima 虚拟机（4 核、6GiB 内存、40GiB 磁盘），不切换宿主机当前的 docker context，随后拉取镜像、安装依赖并构建。在一台全新的虚拟机上从干净克隆实测约 7 分钟，这是单次观测，实际耗时取决于网络与机器负载。
 
 ```bash
 scripts/devenv.sh setup          # 启动环境、安装依赖、构建、执行迁移、写入演示账号并启动全部服务
@@ -258,7 +260,11 @@ scripts/devenv.sh demo --reset   # 生成 5 张状态各异的演示工单
 | `scripts/devenv.sh build` | 构建后端并重启 api 与 worker |
 | `scripts/devenv.sh migrate` | 执行迁移并写入演示部门与账号 |
 | `scripts/devenv.sh e2e [参数]` | 浏览器 E2E，默认只跑 Chromium；`--project=firefox`、`--project=webkit` 指定引擎 |
-| `scripts/devenv.sh help` | 全部子命令 |
+| `scripts/devenv.sh help` | 全部子命令与可选的环境变量 |
+| `colima stop --profile qiyegd` | 关闭虚拟机；下次 `scripts/devenv.sh up` 会重新启动它 |
+| `colima delete --profile qiyegd --data` | 彻底移除虚拟机及其中的数据（已在 colima 0.10 上验证；较旧的版本没有 `--data` 选项） |
+
+虚拟机的规格只在首次创建时生效，可以用环境变量 `QY_VM_CPU`、`QY_VM_MEMORY`、`QY_VM_DISK` 调整，profile 名可以用 `QY_COLIMA_PROFILE` 更换。
 
 验收、崩溃恢复、故障注入与 E2E 共享模拟云模式等全局状态，只能串行运行；它们会在开发库中新建工单，演示前可以用 `scripts/devenv.sh demo --reset` 清理。
 

@@ -1,0 +1,2 @@
+# 修复前：虚拟机已停止时执行 scripts/devenv.sh up 的全部输出（退出码 1）。原始输出里变量名后面是一个 0xEF 字节，这里写成 <0xEF>
+scripts/devenv.sh: line 21: PROFILE<0xEF>: unbound variable

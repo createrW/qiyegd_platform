@@ -7,8 +7,23 @@
 set -u
 
 ROOT="$(git rev-parse --show-toplevel)"
-export DOCKER_CONTEXT="${DOCKER_CONTEXT:-colima-qiyegd}"
+# 与 scripts/devenv.sh 一致：始终指向本项目的虚拟机，不沿用调用方环境里的 DOCKER_CONTEXT
+export DOCKER_CONTEXT="colima-${QY_COLIMA_PROFILE:-qiyegd}"
 COMPOSE_FILE_PATH="$ROOT/docker-compose.yml"
+
+# macOS 自带的 bash 3.2 在 UTF-8 locale 下，会把紧跟在 $变量名 后面的多字节字符的首字节并入变量名，
+# 配合 set -u 直接以 unbound variable 退出（scripts/devenv.sh 的启动路径出过这个问题）。
+# 暂存的 shell 脚本里出现这种写法时拒绝提交。这一步只在宿主机上做，不依赖容器。
+unsafe_expansions="$(
+  git diff --staged --name-only --diff-filter=ACMR -- '*.sh' 'devenv/git-hooks/*' | while IFS= read -r file; do
+    git show ":$file" | FILE="$file" perl -ne 'print "$ENV{FILE}:$.: $_" if /\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xFF]/'
+  done
+)"
+if [ -n "$unsafe_expansions" ]; then
+  echo "[pre-commit] 下列位置在 \$变量名 后面紧跟了非 ASCII 字符，请改成 \${变量名} 的写法：" >&2
+  echo "$unsafe_expansions" >&2
+  exit 1
+fi
 
 if ! docker compose -f "$COMPOSE_FILE_PATH" ps --status running --services 2>/dev/null | grep -qx dev; then
   echo "[pre-commit] 隔离环境的 dev 容器未运行，无法执行 lint-staged。请先运行 scripts/devenv.sh up" >&2
