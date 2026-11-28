@@ -2,7 +2,7 @@
 title: 资源工单 MVP 加固与验证（后继计划 002） - Plan
 type: feat
 date: 2026-11-27
-status: active
+status: completed
 artifact_contract: spec-unified-plan/v1
 artifact_readiness: implementation-ready
 product_contract_source: spec-plan-bootstrap
