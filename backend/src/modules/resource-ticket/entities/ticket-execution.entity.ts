@@ -67,4 +67,13 @@ export class TicketExecutionEntity extends CommonEntity {
 
   @Column({ name: 'finished_at', type: 'datetime', precision: 3, nullable: true, comment: '到达终态时间' })
   finishedAt: Date | null
+
+  @Column({ name: 'requeue_count', default: 0, comment: '对账器补投次数' })
+  requeueCount: number
+
+  @Column({ name: 'reconcile_failures', default: 0, comment: '对账连续失败次数，达到上限后暂停对账' })
+  reconcileFailures: number
+
+  @Column({ name: 'last_reconciled_at', type: 'datetime', precision: 3, nullable: true, comment: '最近一次对账检查时间' })
+  lastReconciledAt: Date | null
 }

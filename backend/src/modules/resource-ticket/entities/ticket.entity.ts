@@ -13,6 +13,8 @@ import { TicketStatus } from '../domain/ticket-status'
 @Index('idx_res_ticket_dept_status', ['applicantDeptId', 'status'])
 @Index('idx_res_ticket_applicant_status', ['applicantId', 'status'])
 @Index('idx_res_ticket_status_updated', ['status', 'updatedAt'])
+@Index('idx_res_ticket_dept_status_submitted', ['applicantDeptId', 'status', 'submittedAt', 'id'])
+@Index('idx_res_ticket_status_expires', ['status', 'expiresAt'])
 export class TicketEntity extends CommonEntity {
   @Column({ name: 'applicant_id', comment: '申请人用户 id' })
   applicantId: number
@@ -79,4 +81,11 @@ export class TicketEntity extends CommonEntity {
 
   @Column({ name: 'finished_at', type: 'datetime', precision: 3, nullable: true, comment: '到达开通终态的时间' })
   finishedAt: Date | null
+
+  /** 有效轮次上限 = 配置的 maxRounds + roundCredit；重置轮次与配置类错误调整它，current_round 的语义不变（计划 003 KTD3） */
+  @Column({ name: 'round_credit', default: 0, comment: '轮次额度：有效上限等于配置的轮次上限加本列' })
+  roundCredit: number
+
+  @Column({ name: 'expires_at', type: 'datetime', precision: 3, nullable: true, comment: '到期时间：开通成功时间加申请天数' })
+  expiresAt: Date | null
 }

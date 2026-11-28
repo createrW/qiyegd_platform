@@ -64,3 +64,14 @@
 - U14：建前后端依赖漏洞基线；在 `.gitleaks.toml` 中放行上游演示转储；gitleaks 固定为 8.24.3；限定范围 lint 按项目自有目录零容忍。
 - U15：清单补充上游依赖漏洞的升级事项，含 `fastify`、`@fastify/middie`、`handlebars` 等。
 - U16：心跳文件在启动时先删除。
+
+## 2. 数据模型迁移与回退往返（U2）
+
+- **改动**：新增两个迁移，两个实体同步新列与索引。
+  - `1795824000000-res-ticket-production-readiness`：`res_ticket` 新增 `round_credit`、`expires_at` 与两个索引，`res_ticket_execution` 新增 `requeue_count`、`reconcile_failures`、`last_reconciled_at`。
+  - `1795824000001-res-ticket-expires-backfill`：为存量的开通成功工单回填到期时间。
+- **`scripts/devenv.sh test:int`**：8 个套件、100 个用例全部通过（基线 97 个）。新增的 3 个用例分别覆盖新列的默认值、回填、项目迁移的回退往返。往返用例回退项目自有的四个迁移后，`res_*` 与 `mock_cloud_*` 表全部消失，上游表的列、索引与外键快照不变；再全部执行后，快照与回退前一致。
+- **第一次运行的失败与修正**：第一次运行时，计划 001 的"回退结构性种子"用例失败。它假设种子是最新的迁移，结果回退一次只退掉了本计划的回填迁移。本计划的往返用例因此从错误的起点开始，随之失败；它的 `finally` 已把测试库恢复到最新迁移。修正后，该用例先回退本计划的两个迁移，并加上同样的恢复保护；重跑全部通过。
+- **`schema:log`（测试库）**：本项目的表没有差异。唯一一条差异语句针对上游 `sys_dict_item` 的外键，是上游实体与表结构之间的既有差异，与本计划的改动无关。
+- **开发库**：`scripts/devenv.sh migrate` 成功执行了两个新迁移。8 张开通成功的工单全部回填了到期时间，且都等于 `finished_at` 加申请天数；其他状态的工单为空。`scripts/devenv.sh build` 后，api 在 6 秒内恢复健康；`demo --reset` 正常。
+- **单测与 lint**：`scripts/devenv.sh test` 的 156 个用例通过；项目自有目录的 lint 覆盖 92 个文件，0 错误、0 警告。

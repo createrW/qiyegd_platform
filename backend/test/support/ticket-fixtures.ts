@@ -25,22 +25,31 @@ export interface TicketFixture {
   status?: TicketStatus
   purpose?: string
   currentRound?: number
+  roundCredit?: number
+  durationDays?: number
+  /** 时间字段用数据库可解析的字符串（如 '2026-11-01 10:00:00.000'），避免时区换算 */
+  finishedAt?: string | null
+  expiresAt?: string | null
 }
 
 export async function insertTicket(conn: mysql.Connection, fixture: TicketFixture): Promise<number> {
   const { applicant } = fixture
   const [result] = await conn.query<mysql.ResultSetHeader>(
-    'INSERT INTO res_ticket (applicant_id, applicant_name, applicant_dept_id, applicant_dept_name, resource_type, spec, os_image, duration_days, purpose, status, client_request_id, client_request_hash, current_round, submitted_at) '
-    + 'VALUES (?, ?, ?, ?, \'DEV_VM\', \'small\', \'debian-12\', 7, ?, ?, ?, \'fixture\', ?, NOW(3))',
+    'INSERT INTO res_ticket (applicant_id, applicant_name, applicant_dept_id, applicant_dept_name, resource_type, spec, os_image, duration_days, purpose, status, client_request_id, client_request_hash, current_round, round_credit, submitted_at, finished_at, expires_at) '
+    + 'VALUES (?, ?, ?, ?, \'DEV_VM\', \'small\', \'debian-12\', ?, ?, ?, ?, \'fixture\', ?, ?, NOW(3), ?, ?)',
     [
       applicant.uid,
       applicant.name,
       applicant.deptId,
       DEPT_NAMES[applicant.deptId] ?? '未知部门',
+      fixture.durationDays ?? 7,
       fixture.purpose ?? '集成测试夹具',
       fixture.status ?? TicketStatus.PENDING_APPROVAL,
       randomUUID(),
       fixture.currentRound ?? 0,
+      fixture.roundCredit ?? 0,
+      fixture.finishedAt ?? null,
+      fixture.expiresAt ?? null,
     ],
   )
   return result.insertId
