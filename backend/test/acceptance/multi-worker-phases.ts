@@ -18,7 +18,8 @@
  *   verify <control|kill|void> [主机名]
  *                               等待全部工单收敛并断言：每张工单已开通、恰好一台实例、恰好一条成功尝试、租约已释放、无残留任务。
  *                               control 另断言：任务丢失的轮次各被补投恰好一次；租约竞争的轮次在 worker 日志里都有
- *                               “租约仍由其他执行者持有”的跳过记录，且至少一次来自持有租约之外的副本
+ *                               “租约仍由其他执行者持有”的跳过记录（结构化事件 attempt.skipped reason=lease_held），
+ *                               且至少一次来自持有租约之外的副本
  *                               （日志由宿主脚本收集到 /tmp/multi-worker-worker.log，每行以副本主机名开头）
  *   reset                       模拟云模式复位为 success，并恢复可能被本脚本暂停的队列（幂等，供宿主脚本退出时调用）
  */
@@ -62,8 +63,10 @@ const BUSY_WAIT_MS = 5000
 /** 退出码 3：本次实验作废（被杀的副本没有遗留执行中的尝试，或超出了 timeout 模式的时间预算） */
 const VOID_EXIT_CODE = 3
 
-const LEASE_SKIP_LOG = /跳过：执行轮次 (\d+) 的租约仍由其他执行者持有/
-const DUPLICATE_SKIP_LOG = /跳过：执行轮次 \d+ 已是 [A-Z_]+（重复消息）/
+/** 执行服务的结构化跳过事件（计划 003 KTD10）：租约仍由其他执行者持有 */
+const LEASE_SKIP_LOG = /event=attempt\.skipped .*\bexecutionId=(\d+) .*\breason=lease_held\b/
+/** 同上：轮次已到终态，按重复消息跳过 */
+const DUPLICATE_SKIP_LOG = /event=attempt\.skipped .*\breason=execution_inactive\b/
 
 interface Batch {
   ticketIds: number[]
