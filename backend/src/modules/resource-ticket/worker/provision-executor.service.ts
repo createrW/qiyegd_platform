@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { InjectEntityManager } from '@nestjs/typeorm'
 import { EntityManager } from 'typeorm'
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
@@ -11,6 +11,7 @@ import { ActorType, AttemptStatus, ExecutionStatus, TicketEventType, TicketStatu
 import { TicketAttemptEntity } from '../entities/ticket-attempt.entity'
 import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
 import { TicketEntity } from '../entities/ticket.entity'
+import { ResLog } from '../observability/res-log'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionIdempotencyKey, WORKER_ID } from '../resource-ticket.constants'
 import { EventActor, TicketEventService, truncateMessage } from '../services/ticket-event.service'
@@ -66,10 +67,11 @@ export const INTERRUPTED_ERROR_CODE = 'WORKER_INTERRUPTED'
  * 3. 以按工单的幂等键调用开通接口。
  * 4. 结果事务先以 `lease_owner = 本次令牌` 条件更新轮次并释放租约，影响 0 行即说明已被接管，整笔放弃；
  *    其后的尝试、工单与事件写入都在该行锁保护下完成。时间比较全部使用数据库时间。
+ * 链路日志（计划 003 KTD10）在结果事务提交之后输出，日志与已提交的状态一致。
  */
 @Injectable()
 export class ProvisionExecutorService {
-  private readonly logger = new Logger(ProvisionExecutorService.name)
+  private readonly log = new ResLog(ProvisionExecutorService.name)
   private readonly actor: EventActor
 
   constructor(
@@ -87,6 +89,11 @@ export class ProvisionExecutorService {
     const claim = await this.claim(input, leaseToken)
     if (!claim)
       return ExecuteOutcome.SKIPPED
+    this.log.info('attempt.started', {
+      ...this.chainFields(claim),
+      roundNo: claim.roundNo,
+      attemptsMade: input.attemptsMade,
+    })
 
     const startedAt = Date.now()
     let instance: ProvisionedInstance
@@ -122,16 +129,23 @@ export class ProvisionExecutorService {
         .where('e.id = :id', { id: input.executionId })
         .getOne()
       if (!execution) {
-        this.logger.warn(`跳过：执行轮次 ${input.executionId} 不存在`)
+        this.log.warn('attempt.skipped', { executionId: input.executionId, workerId: this.workerId, reason: 'execution_missing' })
         return null
       }
       if (!ACTIVE_EXECUTION_STATUSES.includes(execution.status)) {
-        this.logger.log(`跳过：执行轮次 ${execution.id} 已是 ${execution.status}（重复消息）`)
+        // 重复消息：轮次已到终态
+        this.log.info('attempt.skipped', { ticketId: execution.ticketId, executionId: execution.id, workerId: this.workerId, reason: 'execution_inactive', state: execution.status })
         return null
       }
       const ticket = await manager.findOneBy(TicketEntity, { id: execution.ticketId })
       if (!ticket || ticket.status !== TicketStatus.PROVISIONING || Number(ticket.currentExecutionId) !== execution.id) {
-        this.logger.warn(`跳过：工单 ${execution.ticketId} 不在本轮开通中（status=${ticket?.status}，currentExecution=${ticket?.currentExecutionId}）`)
+        this.log.warn('attempt.skipped', {
+          ticketId: execution.ticketId,
+          executionId: execution.id,
+          workerId: this.workerId,
+          reason: 'ticket_not_in_round',
+          state: ticket?.status ?? 'missing',
+        })
         return null
       }
 
@@ -150,7 +164,7 @@ export class ProvisionExecutorService {
         .andWhere('(lease_until IS NULL OR lease_until < NOW(3))')
         .execute()
       if (claimed.affected !== 1) {
-        this.logger.log(`跳过：执行轮次 ${execution.id} 的租约仍由其他执行者持有`)
+        this.log.info('attempt.skipped', { ticketId: execution.ticketId, executionId: execution.id, workerId: this.workerId, reason: 'lease_held' })
         return null
       }
 
@@ -219,7 +233,8 @@ export class ProvisionExecutorService {
 
   private async recordSuccess(claim: Claim, instance: ProvisionedInstance, durationMs: number): Promise<boolean> {
     const now = new Date()
-    return this.writeResult(claim, async (manager) => {
+    let ticketUpdated = false
+    const recorded = await this.writeResult(claim, async (manager) => {
       await this.releaseExecution(manager, claim, {
         status: ExecutionStatus.SUCCEEDED,
         finishedAt: now,
@@ -241,7 +256,7 @@ export class ProvisionExecutorService {
         attemptId: claim.attemptId,
         detail: { attemptNo: claim.attemptNo, instanceId: instance.instanceId, existing: instance.existing, durationMs },
       })
-      const updated = await this.updateTicket(manager, claim, {
+      ticketUpdated = await this.updateTicket(manager, claim, {
         status: TicketStatus.PROVISIONED,
         instanceId: instance.instanceId,
         instanceIp: instance.privateIp,
@@ -249,7 +264,7 @@ export class ProvisionExecutorService {
         lastErrorCode: null,
         lastErrorMessage: null,
       })
-      if (updated) {
+      if (ticketUpdated) {
         await this.events.append(manager, {
           ticketId: claim.ticketId,
           eventType: TicketEventType.PROVISIONED,
@@ -261,13 +276,19 @@ export class ProvisionExecutorService {
         })
       }
     })
+    if (recorded) {
+      this.log.info('attempt.succeeded', { ...this.chainFields(claim), durationMs })
+      if (ticketUpdated)
+        this.log.info('round.provisioned', { ...this.chainFields(claim), roundNo: claim.roundNo })
+    }
+    return recorded
   }
 
   private async recordFailure(claim: Claim, failure: ProviderError, final: boolean, input: ExecuteJobInput, durationMs: number): Promise<boolean> {
     const now = new Date()
     const message = truncateMessage(failure.message)
     const delayMs = final ? null : backoffDelayMs(input.attemptsMade + 1, this.config.backoffMs)
-    return this.writeResult(claim, async (manager) => {
+    const recorded = await this.writeResult(claim, async (manager) => {
       await this.releaseExecution(manager, claim, {
         status: final ? ExecutionStatus.FAILED : ExecutionStatus.RETRY_WAIT,
         failedAttempts: () => 'failed_attempts + 1',
@@ -335,6 +356,19 @@ export class ProvisionExecutorService {
         },
       })
     })
+    if (recorded) {
+      this.log.warn('attempt.failed', { ...this.chainFields(claim), errorCode: failure.code, durationMs, final })
+      if (final)
+        this.log.warn('round.failed', { ...this.chainFields(claim), errorCode: failure.code, roundNo: claim.roundNo })
+      else
+        this.log.info('retry.scheduled', { ...this.chainFields(claim), delayMs })
+    }
+    return recorded
+  }
+
+  /** 链路日志的公共字段，便于按工单、轮次、尝试过滤 */
+  private chainFields(claim: Claim) {
+    return { ticketId: claim.ticketId, executionId: claim.executionId, attemptNo: claim.attemptNo, workerId: this.workerId }
   }
 
   /** 结果事务：租约丢失时回滚整笔写入并返回 false */
@@ -345,7 +379,7 @@ export class ProvisionExecutorService {
     }
     catch (error) {
       if (error instanceof LeaseLostError) {
-        this.logger.warn(`放弃写入：执行轮次 ${claim.executionId} 第 ${claim.attemptNo} 次尝试的租约已被接管`)
+        this.log.warn('attempt.abandoned', { ...this.chainFields(claim), reason: 'lease_lost' })
         return false
       }
       throw error
@@ -383,7 +417,7 @@ export class ProvisionExecutorService {
       .andWhere('current_execution_id = :executionId', { executionId: claim.executionId })
       .execute()
     if (result.affected !== 1)
-      this.logger.warn(`工单 ${claim.ticketId} 已不在执行轮次 ${claim.executionId} 的开通中，未更新工单`)
+      this.log.warn('ticket.update_skipped', { ticketId: claim.ticketId, executionId: claim.executionId, workerId: this.workerId, reason: 'ticket_not_in_round' })
     return result.affected === 1
   }
 }

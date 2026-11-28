@@ -75,3 +75,22 @@
 - **`schema:log`（测试库）**：本项目的表没有差异。唯一一条差异语句针对上游 `sys_dict_item` 的外键，是上游实体与表结构之间的既有差异，与本计划的改动无关。
 - **开发库**：`scripts/devenv.sh migrate` 成功执行了两个新迁移。8 张开通成功的工单全部回填了到期时间，且都等于 `finished_at` 加申请天数；其他状态的工单为空。`scripts/devenv.sh build` 后，api 在 6 秒内恢复健康；`demo --reset` 正常。
 - **单测与 lint**：`scripts/devenv.sh test` 的 156 个用例通过；项目自有目录的 lint 覆盖 92 个文件，0 错误、0 警告。
+
+## 3. 结构化日志与执行链路日志（U3）
+
+- **改动**：
+  - 新增 `observability/res-log.ts`。每条日志是单行 `event=<事件名> k=v ... src=<类名>`：固定字段在前，其余白名单字段按字母序附后，不在白名单里的字段一律丢弃。
+  - 执行器、处理器与队列服务的日志都改用它。
+  - 执行器在结果事务提交之后输出 `attempt.started`、`attempt.succeeded`、`attempt.failed`、`retry.scheduled`、`round.failed` 与 `round.provisioned`；跳过与放弃分别记为 `attempt.skipped`、`attempt.abandoned`。
+  - 处理器新增 `queue.error`、`job.failed` 与 `job.stalled`，只记录错误类别与编号，不记录错误原文。
+- **先失败后通过**：执行链路的集成用例在改实现之前先运行，按预期失败（没有任何链路事件）；改完实现后通过。
+- **测试**：
+  - `scripts/devenv.sh test`：165 个用例通过，新增 9 个格式与白名单单测。
+  - `scripts/devenv.sh test:int`：103 个用例通过。新增 3 个，分别覆盖"失败一次后成功"的六个链路事件、三个队列事件处理函数，以及经真实 bull 失败链路触发的 `job.failed`。
+  - 项目自有目录的 lint：94 个文件，0 错误。
+- **lint 的两处修正**：第一次 lint 报了两个规则问题。一是单测标题需要以小写开头。二是 `@OnQueueError()` 被 `unicorn/throw-new-error` 误判为"未用 `new` 创建错误"，改用等价的 `@OnQueueEvent(BullQueueEvents.ERROR)`。
+- **运行栈**：`scripts/devenv.sh build` 后执行 `demo --reset`，再按 `ticketId` 过滤 worker 日志。
+  - 开通成功的工单 764 依次出现 `attempt.started`、`attempt.succeeded` 与 `round.provisioned`。
+  - 开通失败的工单 765 出现三次尝试，中间有两次 `retry.scheduled`（退避 3000 与 9000 毫秒），最后是 `attempt.failed final=true` 与 `round.failed`。
+  - 按执行轮次过滤，还能看到处理器输出的三条 `job.failed`。
+  - 摘录见 `u3-worker-log-chain.txt`。

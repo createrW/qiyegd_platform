@@ -5,18 +5,23 @@
 import { createServer, Server } from 'node:http'
 import { AddressInfo } from 'node:net'
 
+import { BullModule, getQueueToken } from '@nestjs/bull'
+import { Logger } from '@nestjs/common'
 import { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { TestingModule } from '@nestjs/testing'
+import { Test, TestingModule } from '@nestjs/testing'
+import { Job, Queue } from 'bull'
 import mysql from 'mysql2/promise'
 import { EntityManager } from 'typeorm'
 
 import { AttemptStatus, ExecutionStatus, TicketEventType, TicketStatus } from '~/modules/resource-ticket/domain/ticket-status'
+import { provisionQueueOptions } from '~/modules/resource-ticket/queue/provision-queue.module'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '~/modules/resource-ticket/resource-ticket.config'
-import { WORKER_ID } from '~/modules/resource-ticket/resource-ticket.constants'
+import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData, WORKER_ID } from '~/modules/resource-ticket/resource-ticket.constants'
 import { TicketEventService } from '~/modules/resource-ticket/services/ticket-event.service'
 import {
   CloudProvider,
   CloudProviderClient,
+  ProviderError,
   ProviderErrorCode,
   ProvisionedInstance,
   ProvisionRequest,
@@ -27,10 +32,12 @@ import {
   ProvisionAttemptError,
   ProvisionExecutorService,
 } from '~/modules/resource-ticket/worker/provision-executor.service'
+import { ProvisionProcessor } from '~/modules/resource-ticket/worker/provision.processor'
 
 import { MOCK_TOKEN, mockOutcomes, setMockMode, startMockCloud } from '../support/mock-cloud-server'
 import { createTicketTestingModule, testConfig } from '../support/test-app'
 import { openTestConnection, resetTicketTables } from '../support/test-db'
+import { TEST_QUEUE_PREFIX, testRedisOptions } from '../support/test-redis'
 import { insertAttempt, insertExecution, insertProvisioningTicket, insertTicket, USERS } from '../support/ticket-fixtures'
 
 const WORKER = 'test-host:101:aaaaaa'
@@ -56,6 +63,18 @@ class GatedProvider extends CloudProvider {
 
   release(instance: ProvisionedInstance): void {
     this.result.resolve(instance)
+  }
+}
+
+/** 第一次调用以 503 失败，之后成功：构造"失败一次后成功"的轮次 */
+class FailOnceProvider extends CloudProvider {
+  private calls = 0
+
+  async createInstance(): Promise<ProvisionedInstance> {
+    this.calls += 1
+    if (this.calls === 1)
+      throw new ProviderError(ProviderErrorCode.UNAVAILABLE, '模拟一次 503')
+    return { instanceId: 'i-00000000000000aa', privateIp: '10.0.0.8', existing: false }
   }
 }
 
@@ -449,4 +468,102 @@ describe('开通执行服务（U9）', () => {
     expect(await outcomes(ticketId)).toEqual(['TIMEOUT_CREATED', 'EXISTING'])
     expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONED, instance_id: created[0].instance_id })
   }, 30_000)
+
+  describe('结构化日志（计划 003 U3）', () => {
+    let lines: string[]
+
+    beforeEach(() => {
+      lines = []
+      for (const level of ['log', 'warn', 'error'] as const) {
+        jest.spyOn(Logger.prototype, level).mockImplementation((message: unknown) => {
+          lines.push(String(message))
+        })
+      }
+    })
+
+    afterEach(() => jest.restoreAllMocks())
+
+    const structured = (source: string) => lines.filter(line => line.startsWith('event=') && line.endsWith(` src=${source}`))
+    const eventName = (line: string) => line.slice('event='.length, line.indexOf(' '))
+
+    it('一轮"失败一次后成功"依次输出六个链路事件，每条都带 ticketId 与 executionId', async () => {
+      const { ticketId, executionId } = await insertProvisioningTicket(conn)
+      const flaky = executorWith(new FailOnceProvider(), WORKER)
+
+      const failure = await failureOf(flaky.execute({ executionId, attemptsMade: 0, attempts: 3 }))
+      expect(failure.final).toBe(false)
+      expect(await flaky.execute({ executionId, attemptsMade: 1, attempts: 3 })).toBe(ExecuteOutcome.SUCCEEDED)
+
+      const chain = structured('ProvisionExecutorService')
+      expect(chain.map(eventName)).toEqual([
+        'attempt.started',
+        'attempt.failed',
+        'retry.scheduled',
+        'attempt.started',
+        'attempt.succeeded',
+        'round.provisioned',
+      ])
+      expect(chain[1]).toContain(' errorCode=PROVIDER_UNAVAILABLE ')
+      expect(chain[1]).toContain(' final=false ')
+      // 首次重试的退避：round((2^1 − 1) × 3000) = 3000ms
+      expect(chain[2]).toContain(' delayMs=3000 ')
+      for (const line of chain) {
+        expect(line).toContain(` ticketId=${ticketId} `)
+        expect(line).toContain(` executionId=${executionId} `)
+        expect(line).toContain(` workerId=${WORKER} `)
+      }
+    })
+
+    it('队列事件处理函数分别输出 queue.error、job.failed、job.stalled，只含类别与编号', () => {
+      const processor = new ProvisionProcessor(executor)
+      const job = (id: number, attemptsMade = 0) =>
+        ({ id: `exec-${id}`, data: { executionId: id }, attemptsMade, opts: { attempts: 3 } }) as unknown as Job<ProvisionJobData>
+
+      processor.onError(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:6379'), { code: 'ECONNREFUSED' }))
+      processor.onFailed(job(7, 3), new ProvisionAttemptError(ProviderErrorCode.UNAVAILABLE, '开通接口返回 503', true))
+      processor.onFailed(job(8, 1), new TypeError('意外错误'))
+      processor.onStalled(job(9))
+
+      expect(structured('ProvisionProcessor')).toEqual([
+        'event=queue.error errorClass=Error:ECONNREFUSED src=ProvisionProcessor',
+        'event=job.failed executionId=7 errorCode=PROVIDER_UNAVAILABLE attemptsMade=3 final=true jobId=exec-7 src=ProvisionProcessor',
+        'event=job.failed executionId=8 attemptsMade=1 errorClass=TypeError final=false jobId=exec-8 src=ProvisionProcessor',
+        'event=job.stalled executionId=9 jobId=exec-9 src=ProvisionProcessor',
+      ])
+      // 错误原文可能含连接串或云厂商响应，不进入日志
+      const all = lines.join('\n')
+      expect(all).not.toContain('10.0.0.1')
+      expect(all).not.toContain('开通接口返回 503')
+    })
+
+    it('真实 bull 失败链路：处理器经 @OnQueueFailed 记录不再重试的 job', async () => {
+      const queueConfig = testConfig({ queuePrefix: `${TEST_QUEUE_PREFIX}-u3` })
+      const failingExecutor = {
+        execute: async () => {
+          throw new ProvisionAttemptError(ProviderErrorCode.UNAVAILABLE, '模拟失败', true)
+        },
+      }
+      const ref = await Test.createTestingModule({
+        imports: [BullModule.registerQueue({ name: PROVISION_QUEUE, ...provisionQueueOptions(testRedisOptions(), queueConfig) })],
+        providers: [ProvisionProcessor, { provide: ProvisionExecutorService, useValue: failingExecutor }],
+      }).compile()
+      // init 触发 @nestjs/bull 的处理器扫描，把 @Process 与 @OnQueueFailed 绑定到队列
+      await ref.init()
+      const queue = ref.get<Queue<ProvisionJobData>>(getQueueToken(PROVISION_QUEUE))
+      try {
+        await queue.obliterate({ force: true })
+        const failed = new Promise<void>(resolve => queue.once('failed', () => resolve()))
+        await queue.add(PROVISION_JOB, { executionId: 9001 }, { jobId: 'exec-9001', attempts: 1 })
+        await failed
+
+        expect(structured('ProvisionProcessor').filter(line => line.startsWith('event=job.failed '))).toEqual([
+          'event=job.failed executionId=9001 errorCode=PROVIDER_UNAVAILABLE attemptsMade=1 final=true jobId=exec-9001 src=ProvisionProcessor',
+        ])
+      }
+      finally {
+        await queue.obliterate({ force: true })
+        await ref.close()
+      }
+    })
+  })
 })

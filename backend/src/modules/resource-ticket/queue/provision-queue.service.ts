@@ -1,7 +1,8 @@
 import { InjectQueue } from '@nestjs/bull'
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { JobStatus, Queue } from 'bull'
 
+import { ResLog } from '../observability/res-log'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { PROVISION_JOB, PROVISION_JOB_KEEP, PROVISION_QUEUE, ProvisionJobData, provisionJobId } from '../resource-ticket.constants'
 import { withRedisTimeout } from './redis-timeout'
@@ -21,7 +22,7 @@ const FINISHED_STATES = new Set<ProvisionJobState>(['completed', 'failed'])
  */
 @Injectable()
 export class ProvisionQueueService {
-  private readonly logger = new Logger(ProvisionQueueService.name)
+  private readonly log = new ResLog(ProvisionQueueService.name)
 
   constructor(
     @InjectQueue(PROVISION_QUEUE) private readonly queue: Queue<ProvisionJobData>,
@@ -40,7 +41,8 @@ export class ProvisionQueueService {
       if (stale) {
         const state = (await stale.getState()) as ProvisionJobState
         if (FINISHED_STATES.has(state)) {
-          this.logger.warn(`执行轮次 ${executionId} 的 jobId 被已结束的旧 job 占用（${state}），疑似执行轮次 id 复用，移除后重新投递`)
+          // jobId 被已结束的旧 job 占用，疑似执行轮次 id 复用：移除后重新投递
+          this.log.warn('queue.stale_job_replaced', { executionId, jobId: provisionJobId(executionId), state })
           await stale.remove()
         }
       }

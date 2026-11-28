@@ -1,0 +1,19 @@
+# 计划 003 U3：demo --reset 后按 ticketId 过滤 worker 日志（docker logs qiyegd-worker-6，2026-11-28 02:56:53）
+## ticketId=764
+event=attempt.started ticketId=764 executionId=522 attemptNo=1 workerId=fd38837ecef8:6:c6b899 attemptsMade=0 roundNo=1 src=ProvisionExecutorService
+event=attempt.succeeded ticketId=764 executionId=522 attemptNo=1 workerId=fd38837ecef8:6:c6b899 durationMs=25 src=ProvisionExecutorService
+event=round.provisioned ticketId=764 executionId=522 attemptNo=1 workerId=fd38837ecef8:6:c6b899 roundNo=1 src=ProvisionExecutorService
+## ticketId=765
+event=attempt.started ticketId=765 executionId=523 attemptNo=1 workerId=fd38837ecef8:6:c6b899 attemptsMade=0 roundNo=1 src=ProvisionExecutorService
+event=attempt.failed ticketId=765 executionId=523 attemptNo=1 workerId=fd38837ecef8:6:c6b899 errorCode=PROVIDER_UNAVAILABLE durationMs=4 final=false src=ProvisionExecutorService
+event=retry.scheduled ticketId=765 executionId=523 attemptNo=1 workerId=fd38837ecef8:6:c6b899 delayMs=3000 src=ProvisionExecutorService
+event=attempt.started ticketId=765 executionId=523 attemptNo=2 workerId=fd38837ecef8:6:c6b899 attemptsMade=1 roundNo=1 src=ProvisionExecutorService
+event=attempt.failed ticketId=765 executionId=523 attemptNo=2 workerId=fd38837ecef8:6:c6b899 errorCode=PROVIDER_UNAVAILABLE durationMs=10 final=false src=ProvisionExecutorService
+event=retry.scheduled ticketId=765 executionId=523 attemptNo=2 workerId=fd38837ecef8:6:c6b899 delayMs=9000 src=ProvisionExecutorService
+event=attempt.started ticketId=765 executionId=523 attemptNo=3 workerId=fd38837ecef8:6:c6b899 attemptsMade=2 roundNo=1 src=ProvisionExecutorService
+event=attempt.failed ticketId=765 executionId=523 attemptNo=3 workerId=fd38837ecef8:6:c6b899 errorCode=PROVIDER_UNAVAILABLE durationMs=22 final=true src=ProvisionExecutorService
+event=round.failed ticketId=765 executionId=523 attemptNo=3 workerId=fd38837ecef8:6:c6b899 errorCode=PROVIDER_UNAVAILABLE roundNo=1 src=ProvisionExecutorService
+## executionId=523 的处理器事件（按执行轮次过滤）
+event=job.failed executionId=523 errorCode=PROVIDER_UNAVAILABLE attemptsMade=1 final=false jobId=exec-523 src=ProvisionProcessor
+event=job.failed executionId=523 errorCode=PROVIDER_UNAVAILABLE attemptsMade=2 final=false jobId=exec-523 src=ProvisionProcessor
+event=job.failed executionId=523 errorCode=PROVIDER_UNAVAILABLE attemptsMade=3 final=true jobId=exec-523 src=ProvisionProcessor
