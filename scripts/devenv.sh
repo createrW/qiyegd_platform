@@ -108,9 +108,12 @@ start_worker() {
 
 E2E=(docker compose -f "$ROOT/docker-compose.yml" --profile e2e)
 
-# 首次运行在 e2e 容器内安装依赖（node_modules 位于命名卷）；浏览器已内置于官方镜像
+# 首次运行在 e2e 容器内安装依赖（node_modules 位于命名卷）；浏览器已内置于官方镜像。
+# colima 的挂载目录不会把宿主机上的文件变更通知传进容器，web 里的 vite 收不到修改事件，会一直提供启动时缓存的旧模块
+# （计划 003 U7 实测：源码已改，vite 仍返回 U6 之前的版本）。所以每次运行 E2E 前重启 web，让浏览器拿到磁盘上的最新代码
 e2e_prepare() {
   "${COMPOSE[@]}" up -d web >/dev/null
+  "${COMPOSE[@]}" restart web >/dev/null
   "${E2E[@]}" run --rm -T e2e sh -c 'test -d node_modules/@playwright/test || npm ci --no-audit --no-fund'
 }
 
