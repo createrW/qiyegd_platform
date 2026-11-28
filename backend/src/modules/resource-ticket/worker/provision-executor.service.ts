@@ -15,6 +15,7 @@ import { ResLog } from '../observability/res-log'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionIdempotencyKey, WORKER_ID } from '../resource-ticket.constants'
 import { EventActor, TicketEventService, truncateMessage } from '../services/ticket-event.service'
+import { lockTicketRow, withDeadlockRetry } from '../utils/transaction-retry'
 import { CloudProvider, ProviderError, ProviderErrorCode, ProvisionedInstance } from './cloud-provider.client'
 
 export interface ExecuteJobInput {
@@ -66,7 +67,8 @@ export const INTERRUPTED_ERROR_CODE = 'WORKER_INTERRUPTED'
  *    抢到后把本轮遗留的“执行中”尝试标记为中断，再插入新尝试。
  * 3. 以按工单的幂等键调用开通接口。
  * 4. 结果事务先以 `lease_owner = 本次令牌` 条件更新轮次并释放租约，影响 0 行即说明已被接管，整笔放弃；
- *    其后的尝试、工单与事件写入都在该行锁保护下完成。时间比较全部使用数据库时间。
+ *    接着锁定工单行（计划 003 KTD9 的"执行轮次 → 工单"加锁顺序），其后的尝试、工单与事件写入都在这两把行锁保护下完成。
+ *    结果事务遇到死锁或锁等待超时时整笔重试，云厂商调用在事务之外，重试不会重复它。时间比较全部使用数据库时间。
  * 链路日志（计划 003 KTD10）在结果事务提交之后输出，日志与已提交的状态一致。
  */
 @Injectable()
@@ -242,6 +244,7 @@ export class ProvisionExecutorService {
         lastErrorCode: null,
         lastErrorMessage: null,
       })
+      await lockTicketRow(manager, claim.ticketId)
       await this.finishAttempt(manager, claim, {
         status: AttemptStatus.SUCCEEDED,
         finishedAt: now,
@@ -298,6 +301,7 @@ export class ProvisionExecutorService {
         nextRetryAt: delayMs === null ? null : () => `DATE_ADD(NOW(3), INTERVAL ${Math.trunc(delayMs) * 1000} MICROSECOND)`,
         finishedAt: final ? now : null,
       })
+      await lockTicketRow(manager, claim.ticketId)
       await this.finishAttempt(manager, claim, {
         status: AttemptStatus.FAILED,
         finishedAt: now,
@@ -371,10 +375,10 @@ export class ProvisionExecutorService {
     return { ticketId: claim.ticketId, executionId: claim.executionId, attemptNo: claim.attemptNo, workerId: this.workerId }
   }
 
-  /** 结果事务：租约丢失时回滚整笔写入并返回 false */
+  /** 结果事务：遇到死锁或锁等待超时时整笔重试；租约丢失时回滚整笔写入并返回 false */
   private async writeResult(claim: Claim, work: (manager: EntityManager) => Promise<void>): Promise<boolean> {
     try {
-      await this.em.transaction(work)
+      await withDeadlockRetry(() => this.em.transaction(work), { op: 'provision_result' })
       return true
     }
     catch (error) {

@@ -14,6 +14,7 @@ import { RedisOpTimeoutError } from '../queue/redis-timeout'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionJobId } from '../resource-ticket.constants'
 import { EventActor, TicketEventService } from '../services/ticket-event.service'
+import { lockTicketRow } from '../utils/transaction-retry'
 import { INTERRUPTED_ERROR_CODE } from './provision-executor.service'
 
 export enum ReconcileAction {
@@ -185,9 +186,13 @@ export class ProvisionReconcilerService implements OnApplicationBootstrap {
     })
   }
 
-  /** 置轮次失败（释放租约、关闭遗留的执行中尝试）；updateTicket 为 true 时同步把工单置为开通失败 */
+  /**
+   * 置轮次失败（释放租约、关闭遗留的执行中尝试）；updateTicket 为 true 时同步把工单置为开通失败。
+   * 调用方已锁定执行轮次；这里先锁工单行再写任何数据，与开通结果事务保持同一加锁顺序（计划 003 KTD9）。
+   */
   private async failExecution(manager: EntityManager, execution: TicketExecutionEntity, code: string, message: string, updateTicket: boolean): Promise<void> {
     const now = new Date()
+    await lockTicketRow(manager, execution.ticketId)
     await manager.update(TicketExecutionEntity, { id: execution.id }, {
       status: ExecutionStatus.FAILED,
       finishedAt: now,

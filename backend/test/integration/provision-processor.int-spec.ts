@@ -148,6 +148,25 @@ describe('开通执行服务（U9）', () => {
     return rows.map(row => row.detail)
   }
 
+  /** 等待被 holder 连接阻塞、正在等待指定表行锁的语句，返回它的 SQL 文本（取自 performance_schema） */
+  async function blockedStatementOn(holder: mysql.Connection, table: string): Promise<string> {
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const [rows] = await holder.query<mysql.RowDataPacket[]>(
+        'SELECT s.SQL_TEXT AS sqlText FROM performance_schema.data_lock_waits w '
+        + 'JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID '
+        + 'JOIN performance_schema.events_statements_current s ON s.THREAD_ID = w.REQUESTING_THREAD_ID '
+        + 'WHERE w.BLOCKING_THREAD_ID = (SELECT THREAD_ID FROM performance_schema.threads WHERE PROCESSLIST_ID = CONNECTION_ID()) '
+        + 'AND l.OBJECT_NAME = ?',
+        [table],
+      )
+      if (rows.length > 0)
+        return String(rows[0].sqlText)
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    throw new Error(`5 秒内没有观察到等待 ${table} 行锁的语句`)
+  }
+
   /** 与模块内执行服务共享数据库与事件服务、但使用不同 provider 或 worker 标识的执行服务 */
   function executorWith(provider: CloudProvider, workerId: string): ProvisionExecutorService {
     return new ProvisionExecutorService(em, events, provider, cfg, workerId)
@@ -468,6 +487,35 @@ describe('开通执行服务（U9）', () => {
     expect(await outcomes(ticketId)).toEqual(['TIMEOUT_CREATED', 'EXISTING'])
     expect(await ticketRow(ticketId)).toMatchObject({ status: TicketStatus.PROVISIONED, instance_id: created[0].instance_id })
   }, 30_000)
+
+  it('计划 003 KTD9：结果事务先锁工单行再写尝试与事件，工单行被占用时它等在 SELECT ... FOR UPDATE 上且没有新事件', async () => {
+    const { ticketId, executionId } = await insertProvisioningTicket(conn)
+    const gated = new GatedProvider()
+    const run = executorWith(gated, WORKER).execute({ executionId, ...JOB })
+    // 领取已提交、开通调用进行中
+    await gated.entered.promise
+    const eventsAfterClaim = await eventTypes(ticketId)
+    expect(eventsAfterClaim).toEqual([TicketEventType.ATTEMPT_STARTED])
+
+    const holder = await openTestConnection()
+    try {
+      await holder.query('START TRANSACTION')
+      await holder.query('SELECT id FROM res_ticket WHERE id = ? FOR UPDATE', [ticketId])
+      gated.release({ instanceId: 'i-00000000000000bb', privateIp: '10.0.0.9', existing: false })
+
+      // 旧顺序下等待发生在插入事件时的外键检查（INSERT INTO res_ticket_event），这里应等在显式的工单行锁上
+      expect(await blockedStatementOn(holder, 'res_ticket')).toMatch(/FROM `res_ticket`.*FOR UPDATE/)
+      expect(await eventTypes(ticketId)).toEqual(eventsAfterClaim)
+      await holder.query('COMMIT')
+    }
+    finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      await holder.end()
+    }
+
+    expect(await run).toBe(ExecuteOutcome.SUCCEEDED)
+    expect(await eventTypes(ticketId)).toEqual([TicketEventType.ATTEMPT_STARTED, TicketEventType.ATTEMPT_SUCCEEDED, TicketEventType.PROVISIONED])
+  })
 
   describe('结构化日志（计划 003 U3）', () => {
     let lines: string[]

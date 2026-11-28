@@ -31,6 +31,7 @@ import { ProvisionQueueService } from '../queue/provision-queue.service'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionJobId } from '../resource-ticket.constants'
 import { isDuplicateEntry } from '../utils/mysql-errors'
+import { withDeadlockRetry } from '../utils/transaction-retry'
 import { EventActor, TicketEventService, truncateMessage } from './ticket-event.service'
 import { TicketQueryService } from './ticket-query.service'
 import { TicketView, toTicketView } from './ticket-views'
@@ -61,6 +62,7 @@ function assertAllowed(decision: Decision): void {
  * （身份 2004/2005 → 状态 2002 → 轮次上限 2006），然后才在事务内对工单行做带 version 的条件更新；
  * 并发导致影响 0 行时重读工单，区分状态冲突/版本冲突/轮次上限并回滚；子记录与审计事件同事务写入；
  * 需要开通时在事务提交后入队，入队失败只记录、交给对账器补投。
+ * 写事务遇到死锁或锁等待超时时整笔重试（计划 003 KTD9）；入队在最终提交之后，只发生一次。
  */
 @Injectable()
 export class TicketCommandService {
@@ -78,7 +80,7 @@ export class TicketCommandService {
     assertAllowed(evaluateSubmit(actor))
     const hash = ticketPayloadHash(dto)
     try {
-      const ticketId = await this.em.transaction(async (manager) => {
+      const ticketId = await withDeadlockRetry(() => this.em.transaction(async (manager) => {
         const result = await manager.insert(TicketEntity, {
           applicantId: actor.uid,
           applicantName: actor.name,
@@ -102,7 +104,7 @@ export class TicketCommandService {
           detail: contentOf(dto),
         })
         return id
-      })
+      }), { op: 'submit' })
       return { ticket: await this.viewOf(actor, ticketId), replayed: false }
     }
     catch (error) {
@@ -122,7 +124,7 @@ export class TicketCommandService {
     const ticket = await this.queries.findVisible(actor, id)
     assertAllowed(evaluateAction(actor, ticket, TicketAction.EDIT, this.config.maxRounds))
     const before = contentOf(ticket)
-    await this.em.transaction(async (manager) => {
+    await withDeadlockRetry(() => this.em.transaction(async (manager) => {
       await this.transitionTicket(manager, id, TicketTransition.EDIT, dto.version, contentOf(dto))
       await this.events.append(manager, {
         ticketId: id,
@@ -132,14 +134,14 @@ export class TicketCommandService {
         toStatus: TicketStatus.PENDING_APPROVAL,
         detail: { before, after: contentOf(dto), version: dto.version + 1 },
       })
-    })
+    }), { op: 'edit' })
     return this.viewOf(actor, id)
   }
 
   async withdraw(actor: TicketActor, id: number, dto: VersionDto): Promise<TicketView> {
     const ticket = await this.queries.findVisible(actor, id)
     assertAllowed(evaluateAction(actor, ticket, TicketAction.WITHDRAW, this.config.maxRounds))
-    await this.em.transaction(async (manager) => {
+    await withDeadlockRetry(() => this.em.transaction(async (manager) => {
       await this.transitionTicket(manager, id, TicketTransition.WITHDRAW, dto.version, { decidedAt: new Date() })
       await this.events.append(manager, {
         ticketId: id,
@@ -148,14 +150,14 @@ export class TicketCommandService {
         fromStatus: TicketStatus.PENDING_APPROVAL,
         toStatus: TicketStatus.WITHDRAWN,
       })
-    })
+    }), { op: 'withdraw' })
     return this.viewOf(actor, id)
   }
 
   async approve(actor: TicketActor, id: number, dto: ApproveTicketDto): Promise<TicketView> {
     const ticket = await this.queries.findVisible(actor, id)
     assertAllowed(evaluateAction(actor, ticket, TicketAction.APPROVE, this.config.maxRounds))
-    const executionId = await this.em.transaction(async (manager) => {
+    const executionId = await withDeadlockRetry(() => this.em.transaction(async (manager) => {
       const now = new Date()
       await this.transitionTicket(manager, id, TicketTransition.APPROVE, dto.version, {
         currentRound: 1,
@@ -181,7 +183,7 @@ export class TicketCommandService {
         detail: { comment: dto.comment || null, version: dto.version },
       })
       return this.createExecution(manager, id, 1, ExecutionTrigger.APPROVAL, actor, now)
-    })
+    }), { op: 'approve' })
     await this.enqueueAfterCommit(id, executionId)
     return this.viewOf(actor, id)
   }
@@ -189,7 +191,7 @@ export class TicketCommandService {
   async reject(actor: TicketActor, id: number, dto: RejectTicketDto): Promise<TicketView> {
     const ticket = await this.queries.findVisible(actor, id)
     assertAllowed(evaluateAction(actor, ticket, TicketAction.REJECT, this.config.maxRounds))
-    await this.em.transaction(async (manager) => {
+    await withDeadlockRetry(() => this.em.transaction(async (manager) => {
       await this.transitionTicket(manager, id, TicketTransition.REJECT, dto.version, { decidedAt: new Date() })
       await manager.insert(TicketApprovalEntity, {
         ticketId: id,
@@ -208,7 +210,7 @@ export class TicketCommandService {
         toStatus: TicketStatus.REJECTED,
         detail: { comment: dto.comment, version: dto.version },
       })
-    })
+    }), { op: 'reject' })
     return this.viewOf(actor, id)
   }
 
@@ -216,7 +218,7 @@ export class TicketCommandService {
     const ticket = await this.queries.findVisible(actor, id)
     assertAllowed(evaluateAction(actor, ticket, TicketAction.RETRY, this.config.maxRounds))
     const newRound = dto.expectedRound + 1
-    const executionId = await this.em.transaction(async (manager) => {
+    const executionId = await withDeadlockRetry(() => this.em.transaction(async (manager) => {
       const now = new Date()
       await this.transitionTicket(
         manager,
@@ -235,7 +237,7 @@ export class TicketCommandService {
         detail: { roundNo: newRound },
       })
       return this.createExecution(manager, id, newRound, ExecutionTrigger.MANUAL_RETRY, actor, now)
-    })
+    }), { op: 'retry' })
     await this.enqueueAfterCommit(id, executionId)
     return this.viewOf(actor, id)
   }

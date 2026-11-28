@@ -13,7 +13,10 @@ import { provisionQueueOptions } from '~/modules/resource-ticket/queue/provision
 import { ProvisionQueueService } from '~/modules/resource-ticket/queue/provision-queue.service'
 import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData } from '~/modules/resource-ticket/resource-ticket.constants'
 import { TicketEventService } from '~/modules/resource-ticket/services/ticket-event.service'
+import { CloudProvider, ProvisionedInstance } from '~/modules/resource-ticket/worker/cloud-provider.client'
+import { ExecuteOutcome, ProvisionExecutorService } from '~/modules/resource-ticket/worker/provision-executor.service'
 import {
+  ORPHANED_EXECUTION_CODE,
   ProvisionReconcilerService,
   ReconcileAction,
   ReconcileReport,
@@ -26,6 +29,13 @@ import { TEST_QUEUE_PREFIX, testRedisOptions } from '../support/test-redis'
 import { insertAttempt, insertExecution, insertTicket, USERS } from '../support/ticket-fixtures'
 
 const cfg = testConfig({ queuePrefix: TEST_QUEUE_PREFIX, redisOpTimeoutMs: 1000 })
+
+/** 立即成功的 provider：表征压力用例不关心云厂商的时延 */
+class InstantProvider extends CloudProvider {
+  async createInstance(): Promise<ProvisionedInstance> {
+    return { instanceId: 'i-00000000000000cc', privateIp: '10.0.0.10', existing: false }
+  }
+}
 
 describe('对账器（U10）', () => {
   let moduleRef: TestingModule
@@ -111,6 +121,32 @@ describe('对账器（U10）', () => {
     await moduleRef.close()
     await conn.end()
   })
+
+  it('计划 003 U5 表征压力：同一工单的旧轮次孤儿关闭与当前轮次开通成功并发 20 次，结果一致且没有未处理的死锁错误', async () => {
+    const executor = new ProvisionExecutorService(moduleRef.get(EntityManager), moduleRef.get(TicketEventService), new InstantProvider(), cfg, 'stress-host:1:aaaaaa')
+    for (let index = 0; index < 20; index++) {
+      const ticketId = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISIONING, currentRound: 2 })
+      const orphanId = await insertExecution(conn, { ticketId, roundNo: 1, status: ExecutionStatus.RETRY_WAIT, failedAttempts: 1 })
+      const currentId = await insertExecution(conn, { ticketId, roundNo: 2 })
+      // 旧轮次超过最小年龄且重试时间已过，成为对账候选；当前轮次刚创建，不是候选
+      await conn.query(
+        'UPDATE res_ticket_execution SET updated_at = DATE_SUB(NOW(6), INTERVAL 60 SECOND), next_retry_at = DATE_SUB(NOW(3), INTERVAL 60 SECOND) WHERE id = ?',
+        [orphanId],
+      )
+
+      // 任一侧抛出（例如未处理的 1213）都会让 Promise.all 失败
+      const [report, outcome] = await Promise.all([
+        reconciler.reconcile(),
+        executor.execute({ executionId: currentId, attemptsMade: 0, attempts: 3 }),
+      ])
+
+      expect(outcome).toBe(ExecuteOutcome.SUCCEEDED)
+      expect(actionOf(report, orphanId)).toBe(ReconcileAction.FAILED)
+      expect(await row('res_ticket_execution', orphanId)).toMatchObject({ status: ExecutionStatus.FAILED, last_error_code: ORPHANED_EXECUTION_CODE })
+      expect(await row('res_ticket_execution', currentId)).toMatchObject({ status: ExecutionStatus.SUCCEEDED })
+      expect(await row('res_ticket', ticketId)).toMatchObject({ status: TicketStatus.PROVISIONED, current_execution_id: currentId })
+    }
+  }, 60_000)
 
   it('covers AE9：QUEUED 轮次超过最小年龄且队列中没有 job 时补投，并写系统补投事件；再次扫描视为健康', async () => {
     const { ticketId, executionId } = await candidate()

@@ -4,9 +4,10 @@
 import { randomUUID } from 'node:crypto'
 
 import { getQueueToken } from '@nestjs/bull'
-import { ArgumentMetadata, ValidationPipe } from '@nestjs/common'
+import { ArgumentMetadata, Logger, ValidationPipe } from '@nestjs/common'
 import { TestingModule } from '@nestjs/testing'
 import mysql from 'mysql2/promise'
+import { EntityManager, QueryFailedError } from 'typeorm'
 
 import { BusinessException } from '~/common/exceptions/biz.exception'
 import { ROLE_MANAGER } from '~/modules/resource-ticket/domain/ticket-scope'
@@ -173,6 +174,47 @@ describe('工单命令（U5）', () => {
   })
 
   describe('审批', () => {
+    it('计划 003 KTD9：审批事务第一次提交前遇到死锁会整笔重试，最终只有一条审批记录、一条审批事件与一次入队', async () => {
+      const id = await insertTicket(conn, { applicant: USERS.aEmp1 })
+      const aMgr = await actorOf(USERS.aMgr)
+      const { version } = await ticketRow(id)
+      const em = moduleRef.get(EntityManager)
+      type Work = (manager: EntityManager) => Promise<unknown>
+      const realTransaction = em.transaction.bind(em) as (work: Work) => Promise<unknown>
+      const warnings: string[] = []
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation((message: unknown) => {
+        warnings.push(String(message))
+      })
+      let calls = 0
+      const transactionSpy = jest.spyOn(em, 'transaction').mockImplementation(((work: Work) => {
+        calls += 1
+        if (calls > 1)
+          return realTransaction(work)
+        // 第一次：业务写入照常执行，提交前抛出死锁，事务整笔回滚
+        return realTransaction(async (manager) => {
+          await work(manager)
+          throw new QueryFailedError('COMMIT', [], Object.assign(new Error('Deadlock found when trying to get lock'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 }))
+        })
+      }) as unknown as typeof em.transaction)
+
+      try {
+        await commands.approve(aMgr, id, { version, comment: '同意' })
+      }
+      finally {
+        transactionSpy.mockRestore()
+        warnSpy.mockRestore()
+      }
+
+      expect(calls).toBe(2)
+      expect(await countOf('res_ticket_approval', id)).toBe(1)
+      expect(await eventTypes(id)).toEqual([TicketEventType.APPROVED, TicketEventType.EXECUTION_QUEUED])
+      expect(await executions(id)).toHaveLength(1)
+      expect(queue.enqueue).toHaveBeenCalledTimes(1)
+      expect(warnings.filter(line => line.startsWith('event=tx.retry '))).toEqual([
+        expect.stringMatching(/^event=tx\.retry errorCode=ER_LOCK_DEADLOCK delayMs=\d+ op=approve retry=1 src=TransactionRetry$/),
+      ])
+    })
+
     it('covers AE3：同部门两名主管并发 10 次同意夹杂 2 次驳回，恰好 1 次成功，审批记录 1 条、执行轮次至多 1 个', async () => {
       const id = await insertTicket(conn, { applicant: USERS.aEmp1 })
       const aMgr = await actorOf(USERS.aMgr)
