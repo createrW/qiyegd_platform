@@ -519,7 +519,8 @@
   - 新增 `.github/workflows/ci.yml`，三个作业名称固定为 `backend`、`frontend`、`security`：
     - 触发：PR、推送到 `main`、手动、每周一定时；定时触发只运行 `security`；
     - 工作流默认权限只有 `contents: read`，`security` 另加 `pull-requests: read` 并检出完整历史（gitleaks-action 在 PR 事件上经 API 读取提交列表、按提交范围扫描）；
-    - 第三方 Action 都固定到提交哈希：checkout v4.2.2、setup-node v4.4.0、upload-artifact v4.6.2、gitleaks-action v2.3.9；除自动提供的 `GITHUB_TOKEN` 外不用任何 secrets；检出不在工作区保留凭据；
+    - 第三方 Action 都固定到提交哈希，版本取 2026-11-28 各自的最新发布：checkout v7.0.1、setup-node v7.1.0、upload-artifact v7.0.2、gitleaks-action v3.0.0，运行时都是 Node 24；
+      - 除自动提供的 `GITHUB_TOKEN` 外不用任何 secrets；检出不在工作区保留凭据；setup-node 关闭自动依赖缓存；
     - 所有 `run` 步骤显式使用 bash（GitHub 只在显式指定时加 `-o pipefail`，否则 `pnpm test | tee 日志` 会吞掉测试失败）；
     - 运行环境与 dev 镜像、dev 容器一致：
       - Node 22.22.2；pnpm 10.34.9，与镜像一样用 npm 全局安装，进入 backend 与 frontend 目录后按 `packageManager` 切换到 9.1.0 与 10.10.0（dev 容器内实测相同）；
@@ -560,10 +561,15 @@
     - 顶层 `[[allowlists]]` 被忽略，10 处全部检出；
     - 全局 `[allowlist]` 里的 `condition = "AND"` 不生效，按“任一满足”放行，在同一路径新建文件的新提交被漏掉；
     - 只有挂在 jwt 规则下的 `[[rules.allowlists]]` 同时满足“已有 10 处放行”与“同路径新提交检出”，配置改用这种写法，并注明升级 gitleaks 时需重新运行允许清单自测。
+  - Action 版本（U14 提交 a9f514e 之后、准备 U15 时核对计划的外部核实记录发现，修正提交另记）：
+    - 初版固定的 checkout v4.2.2、setup-node v4.4.0、upload-artifact v4.6.2、gitleaks-action v2.3.9，其 `action.yml` 的运行时都是 node20，而计划记录 GitHub 托管运行器已于 2026-09-16 移除 Node 20。
+    - 改为各自的最新发布（运行时都是 node24，标签对应的提交经 `gh api` 核实，与计划的记录一致）。
+    - gitleaks-action v3.0.0 默认的 gitleaks 版本就是 8.24.3，工作流用到的环境变量 `GITLEAKS_VERSION`、`GITLEAKS_ENABLE_COMMENTS`、`GITLEAKS_ENABLE_UPLOAD_ARTIFACT` 仍然支持。
+    - 本机策略检查加入已核实版本表：改动固定哈希而没有重新核实时失败。
   - 验证脚本自身的两个问题：
     - 策略检查脚本找不到 `yaml` 依赖：改为按工作目录解析；
     - 变异自测中有一项没有改到文本：perl 把 `@11bd…` 当作数组插值。变异前先确认文本已改变的保护拦下了它，转义后通过。
-- **测试**（第 3 轮为最终结果。第 3 轮开始时负载 2.6–5.6，峰值 6.0，没有重跑；运行期间工作流、配置、脚本与基线的 SHA-256 未变）：
+- **测试**（第 3 轮为完整运行的最终结果；Action 升级后另有只针对工作流的第 4 轮，见本节末尾。第 3 轮开始时负载 2.6–5.6，峰值 6.0，没有重跑；运行期间工作流、配置、脚本与基线的 SHA-256 未变）：
   - actionlint 1.7.7（镜像摘要记录在日志中）：无问题。
   - 工作流策略检查 31 项全部通过：
     - 权限、secrets、固定哈希、制品保留期、检出凭据、定时触发时的作业跳过、gitleaks 设置；
@@ -598,7 +604,12 @@
     - `frontend`：安装（pnpm 切换到 10.10.0）、前端检查（单测 46 个用例、构建）、全量 lint 基线比较、E2E 代码类型检查，全部通过，用时 68 秒。
     - `security`：前后端依赖漏洞检查通过，用时 10 秒。
     - `uses:` 步骤的处理：检出由干净副本代替，Node 由镜像提供，失败时的制品上传不模拟，gitleaks 由上面同版本的扫描与自测覆盖。
-  - 日志：`2026-11-28-production-readiness-logs/u14-local-ci.txt`（第 3 轮的完整摘录、gitleaks 写法实测、前两轮发现的问题）。
+  - 第 4 轮（Action 升级与关闭 setup-node 自动缓存之后，只针对工作流）：
+    - actionlint 无问题；
+    - 策略检查 34 项全部通过，新增已核实版本、版本注释一致、setup-node 关闭自动缓存三项；
+    - 变异自测：原样副本通过，14 种违规各自被拦下，新增改用 node20 的旧版本哈希、版本注释与哈希不一致、打开自动缓存三种；
+    - 重新导出的三个作业的环境变量与 `run` 步骤和第 3 轮逐字相同。作业等价运行只执行 `run` 步骤，所以第 3 轮的运行结果对升级后的工作流同样成立。
+  - 日志：`2026-11-28-production-readiness-logs/u14-local-ci.txt`（第 3 轮的完整摘录、第 4 轮、gitleaks 写法实测、前几轮发现的问题）。
 - **未完成（deferred）**：
   - AE12：首次真实运行三个作业均为绿色，以及在临时分支上故意让一个集成测试失败、确认 `backend` 作业变红，都需要推送授权，本单元没有进行。
     - 负责人：用户。
