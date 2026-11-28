@@ -25,6 +25,25 @@ describe('资源工单运行参数', () => {
       expect(timingViolations(larger)).toEqual([expect.stringContaining('Redis 操作等待上限 8000ms 必须小于租约 7000ms')])
     })
   })
+
+  describe('对账失败上限与补投上限（计划 003 KTD8）', () => {
+    it('缺省都是 5，可由环境变量覆盖', () => {
+      expect(loadResTicketConfig({})).toMatchObject({ reconcileFailureLimit: 5, requeueLimit: 5 })
+      expect(loadResTicketConfig({ RES_RECONCILE_FAILURE_LIMIT: '3', RES_REQUEUE_LIMIT: '8' })).toMatchObject({ reconcileFailureLimit: 3, requeueLimit: 8 })
+    })
+
+    it('环境变量不是正整数时在读取配置时即抛错', () => {
+      expect(() => loadResTicketConfig({ RES_REQUEUE_LIMIT: '0' })).toThrow('RES_REQUEUE_LIMIT 必须是正整数')
+    })
+
+    it('配置对象里的值不是正整数时报告违例', () => {
+      const cfg = { ...loadResTicketConfig({}), reconcileFailureLimit: 0, requeueLimit: 2.5 }
+      expect(timingViolations(cfg)).toEqual([
+        expect.stringContaining('对账失败上限 reconcileFailureLimit 必须是正整数，当前为 0'),
+        expect.stringContaining('补投上限 requeueLimit 必须是正整数，当前为 2.5'),
+      ])
+    })
+  })
 })
 
 describe('模拟云生产环境禁开（计划 002 KTD1）', () => {

@@ -33,6 +33,10 @@ export interface ResTicketConfig {
   reconcileMinAgeMs: number
   /** 单次对账最多处理的轮次数，防止积压时一次补投过多 */
   reconcileBatchSize: number
+  /** 同一轮次对账连续失败达到该次数后暂停对它的对账（计划 003 KTD8） */
+  reconcileFailureLimit: number
+  /** 同一轮次最多补投的次数，达到后按 RECONCILE_REQUEUE_LIMIT 失败收尾（计划 003 KTD8） */
+  requeueLimit: number
   exportMaxRows: number
   heartbeatIntervalMs: number
   heartbeatTtlSeconds: number
@@ -74,6 +78,8 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
     reconcileIntervalMs: intEnv(env, 'RES_RECONCILE_INTERVAL_MS', 15000),
     reconcileMinAgeMs: intEnv(env, 'RES_RECONCILE_MIN_AGE_MS', 20000),
     reconcileBatchSize: 50,
+    reconcileFailureLimit: intEnv(env, 'RES_RECONCILE_FAILURE_LIMIT', 5),
+    requeueLimit: intEnv(env, 'RES_REQUEUE_LIMIT', 5),
     exportMaxRows: intEnv(env, 'RES_EXPORT_MAX_ROWS', 5000),
     heartbeatIntervalMs: 5000,
     heartbeatTtlSeconds: 15,
@@ -102,6 +108,11 @@ export function timingViolations(cfg: ResTicketConfig): string[] {
     violations.push(`mock 超时延迟 ${cfg.mockCloud.timeoutDelayMs}ms 必须介于调用超时 ${cfg.providerTimeoutMs}ms 与“超时 + 退避基数” ${cfg.providerTimeoutMs + cfg.backoffMs}ms 之间`)
   if (!(cfg.reconcileMinAgeMs > cfg.queueLockMs))
     violations.push(`对账最小年龄 ${cfg.reconcileMinAgeMs}ms 必须大于 lockDuration ${cfg.queueLockMs}ms`)
+  // 计划 003 KTD8 的两个上限：0 或负数会让候选永远为空或补投立即失败，测试覆盖值也要经过这里
+  for (const [name, value] of [['对账失败上限 reconcileFailureLimit', cfg.reconcileFailureLimit], ['补投上限 requeueLimit', cfg.requeueLimit]] as const) {
+    if (!Number.isInteger(value) || value <= 0)
+      violations.push(`${name} 必须是正整数，当前为 ${value}`)
+  }
   return violations
 }
 

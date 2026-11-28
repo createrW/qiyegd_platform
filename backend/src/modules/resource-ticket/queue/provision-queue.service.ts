@@ -12,6 +12,10 @@ export type ProvisionJobState = JobStatus | 'stuck' | 'missing'
 /** bull 中仍会被处理的状态：对账器视为健康，不补投 */
 const LIVE_STATES = new Set<ProvisionJobState>(['waiting', 'active', 'delayed', 'paused'])
 
+export function isLiveJobState(state: ProvisionJobState): boolean {
+  return LIVE_STATES.has(state)
+}
+
 /** 已结束且仍被保留（removeOnComplete/removeOnFail）的状态 */
 const FINISHED_STATES = new Set<ProvisionJobState>(['completed', 'failed'])
 
@@ -50,11 +54,14 @@ export class ProvisionQueueService {
     })
   }
 
+  /** 只读查询 job 状态；与其他 Redis 操作一样受等待上限约束，失败以 RedisOpError 抛出（计划 003 KTD8） */
   async jobState(executionId: number): Promise<ProvisionJobState> {
-    const job = await this.queue.getJob(provisionJobId(executionId))
-    if (!job)
-      return 'missing'
-    return (await job.getState()) as ProvisionJobState
+    return withRedisTimeout(`jobState(${executionId})`, this.config.redisOpTimeoutMs, async () => {
+      const job = await this.queue.getJob(provisionJobId(executionId))
+      if (!job)
+        return 'missing'
+      return (await job.getState()) as ProvisionJobState
+    })
   }
 
   /**

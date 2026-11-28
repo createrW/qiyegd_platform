@@ -7,7 +7,7 @@ import { Job, Queue } from 'bull'
 
 import { provisionQueueOptions } from '~/modules/resource-ticket/queue/provision-queue.module'
 import { ProvisionQueueService } from '~/modules/resource-ticket/queue/provision-queue.service'
-import { RedisOpTimeoutError } from '~/modules/resource-ticket/queue/redis-timeout'
+import { RedisOpFailedError, RedisOpTimeoutError } from '~/modules/resource-ticket/queue/redis-timeout'
 import { RES_TICKET_CONFIG } from '~/modules/resource-ticket/resource-ticket.config'
 import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData } from '~/modules/resource-ticket/resource-ticket.constants'
 
@@ -129,6 +129,21 @@ describe('开通队列注册与投递（U7）', () => {
     expect(await stillDelayed.getState()).toBe('delayed')
     expect(stillDelayed.opts.attempts).toBe(2)
     expect(await queue.getWaitingCount()).toBe(0)
+  })
+
+  it('计划 003 KTD8：Redis 操作在上限内失败时，enqueue、ensureRequeued 与 jobState 都以 RedisOpFailedError 失败，原错误保留在 cause 中', async () => {
+    const connectionReset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    const getJob = jest.spyOn(queue, 'getJob').mockRejectedValue(connectionReset)
+    try {
+      for (const run of [() => service.enqueue(301), () => service.ensureRequeued(302, 3), () => service.jobState(303)]) {
+        const error = await run().then(() => null, (caught: unknown) => caught)
+        expect(error).toBeInstanceOf(RedisOpFailedError)
+        expect(error).toMatchObject({ cause: connectionReset })
+      }
+    }
+    finally {
+      getJob.mockRestore()
+    }
   })
 
   it('经由真实 bull 失败链路复证：attemptsMade 依次为 0/1/2，重试延迟约 1×与 3×基数，第 3 次失败后进入 failed', async () => {

@@ -2,15 +2,17 @@
  * U10：对账器（真实 MySQL qiyegd_test + 真实 bull 队列，Redis 独立 DB 与前缀）。
  */
 import { BullModule, getQueueToken } from '@nestjs/bull'
+import { Logger } from '@nestjs/common'
 import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule'
 import { TestingModule } from '@nestjs/testing'
 import { Job, Queue } from 'bull'
 import mysql from 'mysql2/promise'
-import { EntityManager } from 'typeorm'
+import { EntityManager, QueryFailedError } from 'typeorm'
 
 import { AttemptStatus, ExecutionStatus, TicketEventType, TicketStatus } from '~/modules/resource-ticket/domain/ticket-status'
 import { provisionQueueOptions } from '~/modules/resource-ticket/queue/provision-queue.module'
 import { ProvisionQueueService } from '~/modules/resource-ticket/queue/provision-queue.service'
+import { RedisOpFailedError, RedisOpTimeoutError } from '~/modules/resource-ticket/queue/redis-timeout'
 import { PROVISION_JOB, PROVISION_QUEUE, ProvisionJobData } from '~/modules/resource-ticket/resource-ticket.constants'
 import { TicketEventService } from '~/modules/resource-ticket/services/ticket-event.service'
 import { CloudProvider, ProvisionedInstance } from '~/modules/resource-ticket/worker/cloud-provider.client'
@@ -18,6 +20,7 @@ import { ExecuteOutcome, ProvisionExecutorService } from '~/modules/resource-tic
 import {
   ORPHANED_EXECUTION_CODE,
   ProvisionReconcilerService,
+  RECONCILE_REQUEUE_LIMIT_CODE,
   ReconcileAction,
   ReconcileReport,
   REPEATED_INTERRUPTION_CODE,
@@ -120,6 +123,199 @@ describe('对账器（U10）', () => {
     await resetTicketTables(conn)
     await moduleRef.close()
     await conn.end()
+  })
+
+  describe('逐行隔离、补投上限与公平轮转（计划 003 U4）', () => {
+    let lines: string[]
+
+    beforeEach(() => {
+      lines = []
+      for (const level of ['log', 'warn', 'error'] as const) {
+        jest.spyOn(Logger.prototype, level).mockImplementation((message: unknown) => {
+          lines.push(String(message))
+        })
+      }
+    })
+
+    afterEach(() => jest.restoreAllMocks())
+
+    /** 让行重新超过最小年龄：每处理一行都会刷新它的 updated_at（U1 已核实） */
+    async function age(executionId: number): Promise<void> {
+      await conn.query('UPDATE res_ticket_execution SET updated_at = DATE_SUB(NOW(6), INTERVAL 60 SECOND) WHERE id = ?', [executionId])
+    }
+
+    const structured = (event: string) => lines.filter(line => line.startsWith(`event=${event} `))
+
+    it('covers AE7：编号最小的候选恒定抛普通错误时，同一次扫描里其余候选照常处理；连续 5 次后它退出候选集，quarantined 只记一次', async () => {
+      const poison = await candidate()
+      const others = [await candidate(), await candidate()]
+      const queueService = moduleRef.get(ProvisionQueueService)
+      const realEnsure = queueService.ensureRequeued.bind(queueService)
+      jest.spyOn(queueService, 'ensureRequeued').mockImplementation(async (executionId, attempts) => {
+        if (executionId === poison.executionId)
+          throw new TypeError('模拟坏数据')
+        return realEnsure(executionId, attempts)
+      })
+
+      const first = await reconciler.reconcile()
+      expect(actionOf(first, poison.executionId)).toBe(ReconcileAction.ERROR)
+      for (const other of others)
+        expect(actionOf(first, other.executionId)).toBe(ReconcileAction.REQUEUED)
+      expect((await row('res_ticket_execution', poison.executionId)).reconcile_failures).toBe(1)
+
+      for (let scan = 2; scan <= 5; scan++) {
+        await age(poison.executionId)
+        const report = await reconciler.reconcile()
+        expect(actionOf(report, poison.executionId)).toBe(scan < 5 ? ReconcileAction.ERROR : ReconcileAction.QUARANTINED)
+      }
+      expect((await row('res_ticket_execution', poison.executionId)).reconcile_failures).toBe(5)
+
+      await age(poison.executionId)
+      const afterQuarantine = await reconciler.reconcile()
+      expect(actionOf(afterQuarantine, poison.executionId)).toBeUndefined()
+      expect(structured('reconcile.quarantined')).toHaveLength(1)
+      expect(structured('reconcile.row_failed')).toHaveLength(5)
+    })
+
+    it('第 k 行抛 Redis 操作错误（非超时）时结束本次扫描：已处理行的结果保留，任何行的计数都不变', async () => {
+      const rows = [await candidate(), await candidate(), await candidate()]
+      const queueService = moduleRef.get(ProvisionQueueService)
+      const realEnsure = queueService.ensureRequeued.bind(queueService)
+      jest.spyOn(queueService, 'ensureRequeued').mockImplementation(async (executionId, attempts) => {
+        if (executionId === rows[1].executionId)
+          throw new RedisOpFailedError(`ensureRequeued(${executionId})`, new Error('read ECONNRESET'))
+        return realEnsure(executionId, attempts)
+      })
+
+      const report = await reconciler.reconcile()
+
+      expect(report.aborted).toEqual({ executionId: rows[1].executionId, reason: expect.stringContaining('ECONNRESET') })
+      expect(actionOf(report, rows[0].executionId)).toBe(ReconcileAction.REQUEUED)
+      expect(actionOf(report, rows[2].executionId)).toBeUndefined()
+      for (const { executionId } of rows)
+        expect((await row('res_ticket_execution', executionId)).reconcile_failures).toBe(0)
+      expect(structured('reconcile.scan_aborted')).toEqual([expect.stringContaining(`executionId=${rows[1].executionId} errorClass=RedisOpFailedError `)])
+    })
+
+    it('第 k 行抛数据库连接类错误时同样结束本次扫描且不计数', async () => {
+      const rows = [await candidate(), await candidate()]
+      const eventService = moduleRef.get(TicketEventService)
+      const realAppend = eventService.append.bind(eventService)
+      jest.spyOn(eventService, 'append').mockImplementation(async (manager, input) => {
+        if (input.executionId === rows[0].executionId)
+          throw Object.assign(new Error('Connection lost: The server closed the connection.'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true })
+        return realAppend(manager, input)
+      })
+
+      const report = await reconciler.reconcile()
+
+      expect(report.aborted?.executionId).toBe(rows[0].executionId)
+      expect(report.results).toEqual([])
+      for (const { executionId } of rows)
+        expect((await row('res_ticket_execution', executionId)).reconcile_failures).toBe(0)
+    })
+
+    it.each([['ER_LOCK_DEADLOCK', 1213], ['ER_LOCK_WAIT_TIMEOUT', 1205]] as const)(
+      '补投之后、写事件之前抛 %s：该行跳过且不计数，其余行照常处理；队列里只有一个该轮的任务，下一次扫描判为健康，这次补投没有事件',
+      async (code, errno) => {
+        const rows = [await candidate(), await candidate(), await candidate()]
+        const target = rows[1]
+        const eventService = moduleRef.get(TicketEventService)
+        const realAppend = eventService.append.bind(eventService)
+        const appendSpy = jest.spyOn(eventService, 'append').mockImplementation(async (manager, input) => {
+          if (input.executionId === target.executionId && input.eventType === TicketEventType.EXECUTION_REQUEUED)
+            throw new QueryFailedError('INSERT INTO `res_ticket_event` ...', [], Object.assign(new Error(code), { code, errno }))
+          return realAppend(manager, input)
+        })
+
+        const first = await reconciler.reconcile()
+        expect(actionOf(first, target.executionId)).toBe(ReconcileAction.DEFERRED)
+        expect(actionOf(first, rows[0].executionId)).toBe(ReconcileAction.REQUEUED)
+        expect(actionOf(first, rows[2].executionId)).toBe(ReconcileAction.REQUEUED)
+        expect(await row('res_ticket_execution', target.executionId)).toMatchObject({ reconcile_failures: 0, requeue_count: 0 })
+        // 入队发生在回滚之前：任务号确定，所以队列里恰好有一个该轮的任务
+        expect(await (await queue.getJob(`exec-${target.executionId}`)).getState()).toBe('waiting')
+        expect(structured('reconcile.row_deferred')).toEqual([expect.stringContaining(`executionId=${target.executionId} errorCode=${code} `)])
+
+        appendSpy.mockRestore()
+        const second = await reconciler.reconcile()
+        expect(actionOf(second, target.executionId)).toBe(ReconcileAction.HEALTHY)
+        // 已知限制（KTD9）：回滚的那次补投不留补投事件，也不计入补投次数
+        expect(await events(target.ticketId)).toEqual([])
+        expect((await row('res_ticket_execution', target.executionId)).requeue_count).toBe(0)
+      },
+    )
+
+    it('covers AE8：任务每次补投后都会丢失时，补投 5 次后下一次对账按 RECONCILE_REQUEUE_LIMIT 失败收尾，此后不再写补投事件', async () => {
+      const { ticketId, executionId } = await candidate()
+      for (let requeue = 1; requeue <= 5; requeue++) {
+        expect(actionOf(await reconciler.reconcile(), executionId)).toBe(ReconcileAction.REQUEUED)
+        expect((await row('res_ticket_execution', executionId)).requeue_count).toBe(requeue)
+        // 任务再次丢失，并让该行重新超过最小年龄
+        await (await queue.getJob(`exec-${executionId}`)).remove()
+        await age(executionId)
+      }
+
+      expect(actionOf(await reconciler.reconcile(), executionId)).toBe(ReconcileAction.FAILED)
+      expect(await row('res_ticket_execution', executionId)).toMatchObject({ status: ExecutionStatus.FAILED, last_error_code: RECONCILE_REQUEUE_LIMIT_CODE })
+      expect(await row('res_ticket', ticketId)).toMatchObject({ status: TicketStatus.PROVISION_FAILED, last_error_code: RECONCILE_REQUEUE_LIMIT_CODE })
+      const types = (await events(ticketId)).map(event => event.event_type)
+      expect(types.filter(type => type === TicketEventType.EXECUTION_REQUEUED)).toHaveLength(5)
+      expect(types.at(-1)).toBe(TicketEventType.EXECUTION_FAILED)
+
+      await age(executionId)
+      expect(actionOf(await reconciler.reconcile(), executionId)).toBeUndefined()
+      expect((await events(ticketId)).filter(event => event.event_type === TicketEventType.EXECUTION_REQUEUED)).toHaveLength(5)
+    })
+
+    it('60 个健康候选加 1 个需要补投的候选（编号最大），单批 50：两次扫描内该候选被补投', async () => {
+      for (let index = 0; index < 60; index++) {
+        const { executionId } = await candidate()
+        await queue.add(PROVISION_JOB, { executionId }, { jobId: `exec-${executionId}` })
+      }
+      const needsRequeue = await candidate()
+
+      const first = await reconciler.reconcile()
+      expect(first.scanned).toBe(50)
+      expect(actionOf(first, needsRequeue.executionId)).toBeUndefined()
+
+      const second = await reconciler.reconcile()
+      expect(actionOf(second, needsRequeue.executionId)).toBe(ReconcileAction.REQUEUED)
+    }, 60_000)
+
+    it('对账失败过 2 次的行随后补投成功时，失败计数回到 0', async () => {
+      const { executionId } = await candidate()
+      const ensureSpy = jest.spyOn(moduleRef.get(ProvisionQueueService), 'ensureRequeued').mockRejectedValue(new TypeError('模拟坏数据'))
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        expect(actionOf(await reconciler.reconcile(), executionId)).toBe(ReconcileAction.ERROR)
+        await age(executionId)
+      }
+      expect((await row('res_ticket_execution', executionId)).reconcile_failures).toBe(2)
+
+      ensureSpy.mockRestore()
+      expect(actionOf(await reconciler.reconcile(), executionId)).toBe(ReconcileAction.REQUEUED)
+      expect(await row('res_ticket_execution', executionId)).toMatchObject({ reconcile_failures: 0, requeue_count: 1 })
+    })
+
+    it('扫描统计：最近一次扫描与最近一次未提前结束的扫描分别保留，每次扫描输出 reconcile.scan', async () => {
+      await candidate()
+      await reconciler.reconcile()
+      const afterSuccess = reconciler.scanStats()
+      expect(afterSuccess.last).toMatchObject({ scanned: 1, requeued: 1, aborted: false })
+      expect(afterSuccess.lastSuccessful).toEqual(afterSuccess.last)
+
+      await candidate()
+      jest.spyOn(moduleRef.get(ProvisionQueueService), 'ensureRequeued').mockRejectedValue(new RedisOpTimeoutError('ensureRequeued(stats)', 1000))
+      await reconciler.reconcile()
+      const afterAbort = reconciler.scanStats()
+      expect(afterAbort.last).toMatchObject({ scanned: 1, requeued: 0, aborted: true })
+      expect(afterAbort.lastSuccessful).toEqual(afterSuccess.lastSuccessful)
+
+      expect(structured('reconcile.scan')).toEqual([
+        expect.stringMatching(/^event=reconcile\.scan durationMs=\d+ aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=1 scanned=1 src=ProvisionReconcilerService$/),
+        expect.stringMatching(/^event=reconcile\.scan durationMs=\d+ aborted=true deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=1 src=ProvisionReconcilerService$/),
+      ])
+    })
   })
 
   it('计划 003 U5 表征压力：同一工单的旧轮次孤儿关闭与当前轮次开通成功并发 20 次，结果一致且没有未处理的死锁错误', async () => {
@@ -329,6 +525,8 @@ describe('对账器（U10）', () => {
       // 后拿到行锁的一方在锁内复核时看到 job 已在队列，判为健康
       expect(reports.map(report => actionOf(report, executionId)).sort()).toEqual([ReconcileAction.HEALTHY, ReconcileAction.REQUEUED])
       expect((await events(ticketId)).map(event => event.event_type)).toEqual([TicketEventType.EXECUTION_REQUEUED])
+      // 计划 003 KTD8：补投次数在行锁内的同一事务里加 1，两个副本并发时只加一次
+      expect((await row('res_ticket_execution', executionId)).requeue_count).toBe(1)
       expect(await (await queue.getJob(`exec-${executionId}`)).getState()).toBe('waiting')
     }
     expect(await queue.getJobCounts()).toMatchObject({ waiting: created.length, active: 0, delayed: 0 })
