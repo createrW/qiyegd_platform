@@ -25,6 +25,8 @@ const contexts: BrowserContext[] = []
  * 详情页用高视口，避免内容区内部滚动把时间线截断 */
 const LIST_VIEWPORT = { width: 2100, height: 950 }
 const DETAIL_VIEWPORT = { width: 1440, height: 2300 }
+/** 列数少的列表页用常规视口，截图在 README 里的缩放比例与详情页一致 */
+const PAGE_VIEWPORT = { width: 1440, height: 900 }
 
 async function signedIn(browser: Browser, username: string, viewport: { width: number, height: number }): Promise<Page> {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 2 })
@@ -78,7 +80,7 @@ test.afterAll(() => {
   closeRedis()
 })
 
-test('README 截图：追踪、详情、失败重试、时间线与申请表单', async ({ browser }) => {
+test('README 截图：追踪、详情与时间线、审批队列、我的申请、失败重试与申请表单', async ({ browser }) => {
   const auditorApi = await Api.login('auditor')
   const tickets: any[] = (await auditorApi.get('/res/tickets?page=1&pageSize=50')).data.items
   const byStatus = (status: string) => tickets.find(ticket => ticket.status === status)
@@ -100,6 +102,19 @@ test('README 截图：追踪、详情、失败重试、时间线与申请表单'
   await expect(auditorDetail.locator('.ant-timeline-item').first()).toBeVisible()
   const provisionedCards = detailCards(auditorDetail)
   await shot(auditorDetail, 'detail-provisioned', provisionedCards.header, provisionedCards.executions)
+  await shot(auditorDetail, 'timeline-provisioned', provisionedCards.timeline)
+
+  // 部门主管（演示数据里待审批的工单由 A 部门的 a_emp1 提交）：审批队列
+  const manager = await signedIn(browser, 'a_mgr', PAGE_VIEWPORT)
+  await openPage(manager, '/resource-ticket/approval')
+  await expect(manager.locator('tr.ant-table-row')).toHaveCount(1)
+  await shot(manager, 'approval-queue', manager.getByTestId('approval-table-region'))
+
+  // 员工：我的申请（a_emp1 名下有待审批与已撤回各一张）
+  const employee = await signedIn(browser, 'a_emp1', PAGE_VIEWPORT)
+  await openPage(employee, '/resource-ticket/my')
+  await expect(employee.locator('tr.ant-table-row')).toHaveCount(2)
+  await shot(employee, 'my-tickets', employee.getByTestId('my-table-region'))
 
   // 申请人（演示数据里开通失败的工单属于 a_emp2）：失败原因、重试入口与完整的事件时间线
   const applicant = await signedIn(browser, 'a_emp2', DETAIL_VIEWPORT)
@@ -116,7 +131,7 @@ test('README 截图：追踪、详情、失败重试、时间线与申请表单'
   const dialog = modal(applicant, '新建申请')
   await fillTicketForm(applicant, dialog, { spec: '4 核 8G', osImage: 'Ubuntu 24.04', days: 14, purpose: '订单服务联调环境：验证库存扣减与支付回调' })
   await expect(dialog.getByRole('button', { name: buttonName('提交') })).toBeVisible()
-  // 弹窗四周是半透明遮罩，留边会露出被遮住的页面内容，所以只截弹窗本身
+  // 弹窗四周是半透明遮罩，留边会露出被遮住的页面内容；弹窗是圆角，贴边截取四个角也会露出遮罩，所以向内收 8 像素
   const dialogBody = dialog.locator('.ant-modal-content')
-  await shot(applicant, 'ticket-form', dialogBody, dialogBody, 0)
+  await shot(applicant, 'ticket-form', dialogBody, dialogBody, -8)
 })
