@@ -1,0 +1,6 @@
+# frontend 依赖漏洞基线（高危与严重，生产依赖，npm 官方源）：公告编号 包名 严重级别
+# 只用于“不让新的高危与严重漏洞进入”，不代表这些漏洞被接受为无害；生成于 2026-11-28，更新需单独提交并写明原因
+GHSA-4r6h-8v6p-xvw6 xlsx high
+GHSA-5pgg-2g8v-p4x9 xlsx high
+GHSA-737v-mqg7-c878 defu high
+GHSA-r5fr-rjxr-66jc lodash high

@@ -735,7 +735,9 @@ usage() {
   e2e [参数]    浏览器 E2E（Playwright 容器，参数透传给 playwright test）；不带 --project 时只跑 chromium
   e2e:cross [参数]
                 依次在 chromium、firefox、webkit 上串行运行同一组 E2E；非 chromium 的截图写到 e2e/test-results/evidence-<引擎>
-  fe:check      前端 typecheck + 本次改动文件 lint + 单测 + 构建（上游 lint 基线见测试报告）
+  fe:check      前端类型检查 + 项目自有目录 lint + 单测 + 构建（scripts/checks/fe-check.sh，与 CI 共用）
+  lint          后端项目自有目录 lint，以及前后端全量 lint 与基线比较（scripts/checks/，与 CI 共用）
+  audit         前后端依赖漏洞检查：只拦截高危与严重，与 scripts/checks/baselines/ 中的基线比较（需联网）
 
 演示
   demo [--reset]  用真实 API 生成状态各异的演示工单（--reset 先清空工单数据）
@@ -791,7 +793,9 @@ case "$cmd" in
   test) in_dev "cd /workspace/backend && pnpm test" ;;
   test:int) in_dev "cd /workspace/backend && pnpm test:integration" ;;
   # 上游前端 lint 基线本身不为零（未改动的上游文件），这里只对本次新增/修改的前端文件做 lint
-  fe:check) in_dev "cd /workspace/frontend && pnpm typecheck && pnpm exec vp lint src/api/resource-ticket src/views/resource-ticket src/permission/permCode.ts tests/resource-ticket.test.ts tests/resource-ticket-meta.test.ts && pnpm exec vp test run && pnpm build" ;;
+  fe:check) in_dev "bash /workspace/scripts/checks/fe-check.sh" ;;
+  lint) in_dev "bash /workspace/scripts/checks/be-lint.sh && bash /workspace/scripts/checks/lint-baseline.sh backend && bash /workspace/scripts/checks/lint-baseline.sh frontend" ;;
+  audit) in_dev "status=0; bash /workspace/scripts/checks/audit-baseline.sh backend || status=1; bash /workspace/scripts/checks/audit-baseline.sh frontend || status=1; exit \$status" ;;
   acceptance) in_dev "cd /workspace/backend && pnpm test:acceptance" ;;
   crash-test) crash_test "$@" ;;
   redis-fault-test) redis_fault_test "$@" ;;

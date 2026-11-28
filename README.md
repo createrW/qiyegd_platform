@@ -269,13 +269,17 @@ colima delete --profile qiyegd --data    # 彻底移除虚拟机及其中的数�
 | `migrate`、`seed` | 执行迁移并写入演示部门与账号、只写入演示部门与账号 |
 | `demo [--reset]` | 用真实接口生成 5 张演示工单；`--reset` 先清空工单数据 |
 | `test`、`test:int`、`acceptance` | 后端单元测试、集成测试、API 验收 |
-| `fe:check` | 前端类型检查、限定范围的 lint、单测与构建 |
+| `fe:check` | 前端类型检查、项目自有目录的 lint（0 错误 0 警告）、单测与构建 |
+| `lint` | 后端项目自有目录的 lint（0 错误 0 警告），以及前后端全量 lint 与基线比较：上游已有的问题不拦，只对基线之外新出现问题的文件失败 |
+| `audit` | 前后端依赖漏洞检查：只拦截高危与严重，与 `scripts/checks/baselines/` 中的基线比较；需要联网 |
 | `e2e [参数]`、`e2e:cross` | 浏览器 E2E：默认只跑 Chromium，参数透传给 Playwright；`e2e:cross` 依次跑三个引擎。非 Chromium 引擎的截图写到不入库的 `e2e/test-results/evidence-<引擎>/` |
 | `crash-test [--with-browser]` | worker 崩溃恢复与任务丢失两个场景 |
 | `redis-fault-test [stop\|pause\|acl\|all\|health\|reset]` | Redis 故障注入，默认 `all`；`stop` 与 `pause` 另检查故障期间已注销的令牌拿不到成功响应；`health` 挂起 Redis 60 秒，观察 `/api/readyz` 与 api、worker 的容器健康状态及恢复；`reset` 用于脚本被强杀后的复位 |
 | `sigterm-test [graceful\|forced\|all\|reset]` | 开通进行中停止 worker：`graceful` 发送 SIGTERM，宽限期内完成关闭；`forced` 用 `docker stop -t 1` 强杀后重新拉起，靠租约过期与对账收敛；`reset` 用于脚本被强杀后的收尾 |
 | `multi-worker-test [轮数\|reset]` | 两个 worker 副本并存时的验证：对照组加 kill 组（默认 3 轮）；`reset` 用于脚本被强杀后的收尾 |
 | `help` | 全部子命令与可选的环境变量 |
+
+`fe:check`、`lint`、`audit` 与 CI（`.github/workflows/ci.yml`）调用的是 `scripts/checks/` 里的同一套脚本。
 
 几个例子：
 

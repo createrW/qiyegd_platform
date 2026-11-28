@@ -41,6 +41,8 @@
 | 事务、并发、幂等、租约、对账、队列 | `scripts/devenv.sh test:int` |
 | 接口行为、权限、业务码 | `scripts/devenv.sh acceptance` |
 | 前端页面与接口封装 | `scripts/devenv.sh fe:check`，再加 `scripts/devenv.sh e2e` |
+| 任何改动 | `scripts/devenv.sh lint`；改了依赖或锁文件时再加 `scripts/devenv.sh audit` |
+| `.github/workflows/` | `DOCKER_CONTEXT=colima-qiyegd docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7`；改到的检查脚本要实际运行一次 |
 | worker 的执行与恢复 | `scripts/devenv.sh crash-test`；涉及 Redis 时再加 `scripts/devenv.sh redis-fault-test`，涉及租约、对账或多副本时再加 `scripts/devenv.sh multi-worker-test` |
 | `scripts/devenv.sh` 与 `devenv/` | `/bin/bash -n scripts/devenv.sh`，并实际运行改到的子命令 |
 
@@ -52,6 +54,12 @@ scripts/devenv.sh e2e -g "重复快速点击"
 ```
 
 验收、崩溃恢复、故障注入、多副本验证与 E2E 共享模拟云模式等全局状态，只能串行运行。
+
+### CI 与基线
+
+PR 与推送到 `main` 时，`.github/workflows/ci.yml` 运行三个作业：`backend`（类型检查、单测、lint、集成测试）、`frontend`（`fe:check` 的同一套检查、全量 lint、E2E 代码类型检查）、`security`（依赖漏洞与 gitleaks 密钥扫描，另每周定时运行）。检查逻辑都在 `scripts/checks/`，本机的 `fe:check`、`lint`、`audit` 调用的是同一套脚本。
+
+上游代码已有 lint 问题与依赖漏洞，所以全量 lint 与依赖漏洞检查按 `scripts/checks/baselines/` 中的基线比较：只拦基线之外新出现的问题，不代表基线里的问题已被接受。修掉问题后可以从基线里删掉对应行；新增或改动基线要单独提交，并在提交说明里写明原因（依赖漏洞基线用 `scripts/checks/audit-baseline.sh <backend|frontend> --update` 重写）。gitleaks 的放行规则在 `.gitleaks.toml`，只放行一处已核实的上游示例数据，不要为了让检查通过而扩大放行范围。
 
 ## 提交与 Pull Request
 

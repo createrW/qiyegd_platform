@@ -1,0 +1,19 @@
+# gitleaks 配置（计划 003 U14）：沿用 gitleaks 的默认规则，只放行一处已核实的误报。
+title = "qiyegd gitleaks 配置"
+
+[extend]
+useDefault = true
+
+# 上游 nest-admin 的演示数据库脚本 deploy/sql/nest_admin.sql 里有 10 个示例 JWT，随 subtree 导入（提交 dbc6000，
+# 该提交里文件位于 subtree 根目录，合入后的路径是 backend/deploy/sql/nest_admin.sql）。它们是上游演示环境签发的令牌（计划 003 U1 核实）。
+# 只在 jwt 规则下放行，并且提交与路径两个条件同时满足才放行：之后任何提交新增的密钥（包括改动同一个文件、在同一路径新建文件）仍会被检出。
+# 写法按 CI 固定的 gitleaks 8.24.3 实测（计划 003 U14）：顶层 [[allowlists]] 在该版本会被忽略；全局 [allowlist] 里的 condition = "AND"
+# 不生效（按“任一满足”放行）。只有挂在规则下的 [[rules.allowlists]] 同时满足这两点。升级 gitleaks 时需重新运行允许清单自测。
+[[rules]]
+id = "jwt"
+
+[[rules.allowlists]]
+description = "上游演示数据里的示例 JWT（subtree 导入提交 dbc6000）"
+condition = "AND"
+commits = ["dbc6000797223d2a9855ff4cdaa33f4dd4a27cba"]
+paths = ['''^deploy/sql/nest_admin\.sql$''']

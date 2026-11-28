@@ -512,3 +512,104 @@
     - 两个探针对所有身份都是 200。
   - 本单元没有改运行时代码，运行栈沿用 U11 的构建。
 - **与计划的差异**：模拟云一行只断言"不带专用令牌时一律 401"。带令牌的成功路径由 `mock-cloud.int-spec.ts` 覆盖，验收进程不读取 `.env` 里的令牌。
+
+## 15. GitHub Actions CI 与共用检查脚本（U14）
+
+- **改动**：
+  - 新增 `.github/workflows/ci.yml`，三个作业名称固定为 `backend`、`frontend`、`security`：
+    - 触发：PR、推送到 `main`、手动、每周一定时；定时触发只运行 `security`；
+    - 工作流默认权限只有 `contents: read`，`security` 另加 `pull-requests: read` 并检出完整历史（gitleaks-action 在 PR 事件上经 API 读取提交列表、按提交范围扫描）；
+    - 第三方 Action 都固定到提交哈希：checkout v4.2.2、setup-node v4.4.0、upload-artifact v4.6.2、gitleaks-action v2.3.9；除自动提供的 `GITHUB_TOKEN` 外不用任何 secrets；检出不在工作区保留凭据；
+    - 所有 `run` 步骤显式使用 bash（GitHub 只在显式指定时加 `-o pipefail`，否则 `pnpm test | tee 日志` 会吞掉测试失败）；
+    - 运行环境与 dev 镜像、dev 容器一致：
+      - Node 22.22.2；pnpm 10.34.9，与镜像一样用 npm 全局安装，进入 backend 与 frontend 目录后按 `packageManager` 切换到 9.1.0 与 10.10.0（dev 容器内实测相同）；
+      - `TZ=Asia/Shanghai`（MySQL 容器同为该时区）、依赖走 npm 官方源、`SKIP_INSTALL_SIMPLE_GIT_HOOKS=1`；
+    - `backend`：用仓库的 compose 配置起 mysql 与 redis 并等到健康；`QY_*` 指向 `127.0.0.1` 的映射端口与 compose 的缺省口令；
+      - 失败时上传 jest 输出与 `backend/logs`，保留 7 天，不上传环境文件；
+    - `frontend`：`fe-check.sh`、全量 lint 与基线比较、e2e 目录 `npm ci` 后做类型检查；
+    - `security`：前后端各一次依赖漏洞检查；gitleaks 固定 8.24.3，关闭 PR 评论与结果制品上传。
+  - 新增 `scripts/checks/` 下的四个脚本，只依赖当前环境的 node 与 pnpm，本机经 `scripts/devenv.sh` 在 dev 容器内调用，CI 直接调用：
+    - `fe-check.sh`：类型检查、项目自有目录的 lint、单测与构建；自有目录的 lint 由原来的只拦错误改为 0 错误 0 警告，与后端一致；
+    - `be-lint.sh`：后端项目自有目录的 lint，0 错误 0 警告（范围与 U1 统计的自有目录相同）；
+    - `lint-baseline.sh`：由计划 002 的检查脚本改写，直接在当前环境运行。
+      - 后端解析 eslint 的 JSON 输出，前端解析 oxlint 的 JSON 输出，按文件与基线比较；
+      - 只对基线之外新出现问题的文件，以及自有范围内出现问题时失败；
+      - 输出无法解析、缺字段或一条记录都没有时判定失败，不当作“没有问题”；
+    - `audit-baseline.sh`：`pnpm audit --prod`（npm 官方源），只拦截高危与严重，按“公告编号 包名”与基线比较；
+      - 没有基线文件时，任何高危与严重都失败；`pnpm audit` 自身出错时也失败；
+      - `--update` 重写基线；环境变量 `AUDIT_JSON` 指向构造的审计结果，供自测使用。
+  - 基线放在 `scripts/checks/baselines/`：
+    - `be-lint.txt`（12 个文件、17 个错误）与 `fe-lint.txt`（37 个文件、62 个错误、26 个警告）由计划 002 U1 的基线迁入，内容未改；
+    - U1 实测已有高危与严重漏洞，所以创建 `be-audit.txt`（高危 95 条、严重 7 条）与 `fe-audit.txt`（高危 4 条），由当前 `pnpm audit` 结果生成。
+      - 与 U1 保存的原始审计 JSON 按同一口径去重后一致。
+      - U1 报告的“后端高危 119”取自 `metadata.vulnerabilities`，按受影响的依赖路径计数；U1 原始 JSON 的 `advisories` 中高危 110 条，按公告编号与包名去重后为 95 条。
+  - 新增 `.gitleaks.toml`：沿用默认规则，只放行 U1 核实的 10 处上游示例 JWT。
+    - 放行条件是 jwt 规则下同时满足两条：subtree 导入提交 dbc6000，以及该提交里的 `deploy/sql/nest_admin.sql`；
+    - 之后任何提交新增的密钥仍会被检出，包括改动同一个文件、在同一路径新建文件。
+  - `scripts/devenv.sh`：`fe:check` 改为调用 `fe-check.sh`；新增 `lint`（自有目录 lint 与前后端全量 lint 的基线比较）与 `audit`；帮助文字同步。
+  - README 的命令表与 CONTRIBUTING 的测试表已同步；CONTRIBUTING 另加“CI 与基线”一节，写明基线的含义与更新规则。
+- **本机验证中发现并修正的问题**（都在真实 CI 运行之前）：
+  - 工作流初稿没有显式指定 shell，`| tee` 会吞掉测试失败。
+  - CI 默认时区 UTC，与 dev 容器、MySQL 容器的 Asia/Shanghai 不一致。
+  - dev 容器还设置了依赖源与 `SKIP_INSTALL_SIMPLE_GIT_HOOKS`，dev 镜像用 npm 全局安装 pnpm；初稿用的是 corepack。
+  - 以上四处已在工作流中对齐并写进策略检查；其中显式 bash、时区与 pnpm 的安装方式另由变异自测确认，违反时会被拦下。
+  - 前端全量 lint 的旧解析方式：`CI=true` 时 oxlint 的默认输出带颜色，并改用 Unicode 标记。
+    - 在全新容器里按 CI 环境运行时，解析出 0 条，而 lint 自身统计 62 个错误、26 个警告，脚本的合计校验判定失败。
+    - 改为解析 `--format json`；有无 `CI=true` 时，JSON 输出的字节数相同，合计与基线一致。
+  - gitleaks 8.24.3 的允许清单写法：在临时克隆里实测了 5 种写法。
+    - 顶层 `[[allowlists]]` 被忽略，10 处全部检出；
+    - 全局 `[allowlist]` 里的 `condition = "AND"` 不生效，按“任一满足”放行，在同一路径新建文件的新提交被漏掉；
+    - 只有挂在 jwt 规则下的 `[[rules.allowlists]]` 同时满足“已有 10 处放行”与“同路径新提交检出”，配置改用这种写法，并注明升级 gitleaks 时需重新运行允许清单自测。
+  - 验证脚本自身的两个问题：
+    - 策略检查脚本找不到 `yaml` 依赖：改为按工作目录解析；
+    - 变异自测中有一项没有改到文本：perl 把 `@11bd…` 当作数组插值。变异前先确认文本已改变的保护拦下了它，转义后通过。
+- **测试**（第 3 轮为最终结果。第 3 轮开始时负载 2.6–5.6，峰值 6.0，没有重跑；运行期间工作流、配置、脚本与基线的 SHA-256 未变）：
+  - actionlint 1.7.7（镜像摘要记录在日志中）：无问题。
+  - 工作流策略检查 31 项全部通过：
+    - 权限、secrets、固定哈希、制品保留期、检出凭据、定时触发时的作业跳过、gitleaks 设置；
+    - 显式 bash；
+    - Node 与 pnpm 版本、时区、依赖源、数据库与 Redis 的端口和口令与 dev 镜像、compose 一致。
+  - 策略检查的变异自测：原样副本通过；11 种违规各自被拦下：
+    - 去掉显式 bash、多引用一个 secret、Action 改用标签、默认权限改为 write、frontend 去掉定时跳过；
+    - 打开 gitleaks 制品上传、保留期改为 30 天、检出保留凭据；
+    - 时区不一致、数据库端口不一致、改用 corepack。
+  - 基线脚本自测 12 项通过：
+    - 后端：上游目录多出有问题的文件、自有目录出现 lint 问题都失败；去掉后都通过。
+    - 前端：以 `CI=true` 运行，上游目录多出只有警告的文件（报告新增 `src/zz-ci-selftest.ts`，警告数 26 → 27）、自有目录出现 lint 错误都失败；去掉后通过。
+    - 依赖漏洞：
+      - 基线之外的高危记录失败；只有基线内的高危与中危记录时通过；
+      - `pnpm audit` 输出错误时失败；
+      - 没有基线文件时，有高危即失败，没有高危与严重时通过。
+  - `scripts/devenv.sh lint`：
+    - 后端自有目录 0 错误 0 警告；
+    - 后端全量 12 个问题文件，前端全量 37 个问题文件，都是基线的子集，自有范围内为 0。
+  - `scripts/devenv.sh audit`：后端高危 95、严重 7，前端高危 4，都在基线内。
+  - `scripts/devenv.sh fe:check`：自有目录 lint 0 错误 0 警告，前端单测 6 个文件 46 个用例通过，构建通过。
+  - gitleaks 8.24.3 扫描完整历史（69 个提交）：0 处。
+  - gitleaks 允许清单自测 5 项通过：
+    - 只用默认规则时检出 10 处，用本仓库配置时 0 处；
+    - 新提交改动被放行的文件，检出 1 处，由 jwt 规则检出；
+    - 再在同一路径新建文件的新提交，两处都检出。
+  - CI 等价运行：从 `ci.yml` 导出每个作业的环境变量（另加 `CI=true`）与 `run` 步骤。
+    - 每个作业在全新的 dev 镜像容器里运行：不进 dev 容器，所以没有它的环境变量与 node_modules 卷；用 `--network host` 让 `127.0.0.1` 的映射端口可达。
+    - 工作区是干净副本：入库文件与本次将要提交的新文件，共 1554 个，不含 `backend/.env.development` 等被忽略的本机文件，做成 git 仓库。
+    - 每个 `run` 步骤与 GitHub 一样用 `bash -eo pipefail` 单独执行。
+    - `backend`：类型检查、单测 19 个套件 214 个用例、自有目录 lint、全量 lint 基线比较、集成测试 11 个套件 148 个用例，全部通过，用时 84 秒。数据库与 Redis 经 `127.0.0.1:13307`、`127.0.0.1:16379` 连接。
+    - `frontend`：安装（pnpm 切换到 10.10.0）、前端检查（单测 46 个用例、构建）、全量 lint 基线比较、E2E 代码类型检查，全部通过，用时 68 秒。
+    - `security`：前后端依赖漏洞检查通过，用时 10 秒。
+    - `uses:` 步骤的处理：检出由干净副本代替，Node 由镜像提供，失败时的制品上传不模拟，gitleaks 由上面同版本的扫描与自测覆盖。
+  - 日志：`2026-11-28-production-readiness-logs/u14-local-ci.txt`（第 3 轮的完整摘录、gitleaks 写法实测、前两轮发现的问题）。
+- **未完成（deferred）**：
+  - AE12：首次真实运行三个作业均为绿色，以及在临时分支上故意让一个集成测试失败、确认 `backend` 作业变红，都需要推送授权，本单元没有进行。
+    - 负责人：用户。
+    - 解除条件：授权推送分支并触发工作流。
+  - 已经确认（只读接口）：远端仓库属于个人账号且为私有，gitleaks-action 不需要许可证；Actions 已启用。私有仓库的运行会消耗账号的 Actions 分钟额度。
+  - README 的 CI 徽标按计划在首次真实运行后再加。
+- **运行特性**：`security` 作业每次都向 npm 官方源查询最新的漏洞公告。新公布的高危漏洞会让与之无关的 PR 也失败；这是有意的，处理方式是升级依赖，或在单独的提交里更新基线并写明原因。
+- **与计划的差异**：
+  - 计划写“在 dev 容器里依次运行三个作业的检查命令”。本单元两种都做了：
+    - devenv 的 `lint`、`audit`、`fe:check` 在 dev 容器里运行；
+    - 三个作业的 `run` 步骤按 `ci.yml` 导出，在全新容器里运行。
+    - 原因：dev 容器带有 CI 没有的环境变量与被忽略的本机文件。上面前端 lint 解析方式的问题，就是全新容器里的运行发现的。
+  - `fe:check` 的自有目录 lint 加了 `--max-warnings 0`。
+  - gitleaks 的允许清单用规则级写法，原因见上。

@@ -1,0 +1,146 @@
+# CI（计划 003 KTD14）：PR 与推送到 main 时运行，可手动触发；依赖与密钥检查另加每周定时。
+# 三个作业的名称固定（backend、frontend、security），便于将来设置分支保护；第三方 Action 都固定到提交哈希；
+# 除自动提供的 GITHUB_TOKEN 外不使用任何 secrets。检查逻辑在 scripts/checks/，与本机 scripts/devenv.sh 共用同一套脚本。
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # 每周一 03:17（UTC）只运行 security 作业，及时发现新公布的依赖漏洞
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # 显式指定 bash：GitHub 只在显式指定时加 -o pipefail，否则 `测试 | tee 日志` 会吞掉测试的失败
+    shell: bash
+
+env:
+  # 与本机 dev 镜像一致（devenv/Dockerfile：node:22.22.2、pnpm 10.34.9，用 npm 全局安装）。
+  # pnpm 会按目录里 package.json 的 packageManager 切换版本（backend 9.1.0、frontend 10.10.0），本机 dev 容器里也是这样
+  NODE_VERSION: 22.22.2
+  PNPM_VERSION: 10.34.9
+  # 以下与 docker-compose.yml 中 dev 容器的 x-runtime-env 一致：时区（MySQL 容器同为 Asia/Shanghai，测试按这个时区写成）、
+  # 不让上游 simple-git-hooks 改写 .git/hooks、依赖走 npm 官方源（上游 .npmrc 指向 npmmirror，环境变量优先于 .npmrc）
+  TZ: Asia/Shanghai
+  SKIP_INSTALL_SIMPLE_GIT_HOOKS: '1'
+  npm_config_registry: https://registry.npmjs.org/
+  # 前端 prepare 脚本会安装 husky 钩子，CI 里不需要
+  HUSKY: '0'
+
+jobs:
+  backend:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # 集成测试连接仓库 docker-compose.yml 起的 mysql 与 redis：端口映射到本机，口令取 compose 的缺省值（只用于 CI 临时容器）
+      QY_DB_HOST: 127.0.0.1
+      QY_DB_PORT: '13307'
+      QY_DB_PASSWORD: qiyegd_dev_root
+      QY_REDIS_HOST: 127.0.0.1
+      QY_REDIS_PORT: '16379'
+      QY_REDIS_PASSWORD: qiyegd_dev_redis
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 安装 pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - name: 启动 mysql 与 redis（与本机相同的 compose 配置）
+        run: docker compose up -d --wait mysql redis
+      - name: 安装后端依赖
+        working-directory: backend
+        run: pnpm install --frozen-lockfile
+      - name: 类型检查
+        working-directory: backend
+        run: pnpm exec tsc --noEmit -p tsconfig.json
+      - name: 单元测试
+        working-directory: backend
+        run: pnpm test 2>&1 | tee unit-test.log
+      - name: 项目自有目录 lint
+        run: bash scripts/checks/be-lint.sh
+      - name: 全量 lint 与基线比较
+        run: bash scripts/checks/lint-baseline.sh backend
+      - name: 集成测试
+        working-directory: backend
+        run: pnpm test:integration 2>&1 | tee integration-test.log
+      - name: 失败时上传测试输出与日志
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-test-output
+          # jest 输出与 backend/logs（应用日志，只含 CI 临时数据库里的测试数据），不上传任何环境文件
+          path: |
+            backend/unit-test.log
+            backend/integration-test.log
+            backend/logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  frontend:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 安装 pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: 前端检查（类型检查、自有目录 lint、单测、构建）
+        run: bash scripts/checks/fe-check.sh
+      - name: 全量 lint 与基线比较
+        run: bash scripts/checks/lint-baseline.sh frontend
+      - name: E2E 代码类型检查
+        working-directory: e2e
+        run: npm ci --no-audit --no-fund && npx tsc --noEmit -p tsconfig.json
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # gitleaks-action 在 PR 事件上经 API 读取提交列表
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # gitleaks-action 按提交范围扫描，需要完整历史
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 安装 pnpm
+        run: npm install -g "pnpm@${PNPM_VERSION}"
+      - name: 依赖漏洞检查（后端）
+        run: bash scripts/checks/audit-baseline.sh backend
+      - name: 依赖漏洞检查（前端）
+        run: bash scripts/checks/audit-baseline.sh frontend
+      - name: 密钥扫描（gitleaks）
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.24.3
+          # 不在 PR 上发评论（保持只读权限）；不上传结果制品（保留期不受本仓库 7 天口径约束），命中详情看已脱敏的作业日志
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'

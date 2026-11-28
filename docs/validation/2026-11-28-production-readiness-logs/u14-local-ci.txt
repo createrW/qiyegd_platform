@@ -1,0 +1,225 @@
+# 计划 003 U14：CI 工作流与共用检查脚本的本机验证摘录（由运行日志整理，第 3 轮为最终结果）
+# 基线提交 740190f，工作区改动即本单元要提交的文件；运行环境：colima profile qiyegd（隔离 VM）
+# 真实的 GitHub Actions 运行需要推送授权，未进行（AE12 记为 deferred）
+
+## 第 3 轮各项结果（开始时间、结束时间、退出码）
+actionlint	2026-11-28 06:43:10	2026-11-28 06:43:10	0
+workflow-policy	2026-11-28 06:43:10	2026-11-28 06:43:10	0
+policy-selftest	2026-11-28 06:43:10	2026-11-28 06:43:11	0
+baseline-selftest	2026-11-28 06:43:11	2026-11-28 06:43:43	0
+devenv-lint	2026-11-28 06:43:43	2026-11-28 06:44:00	0
+devenv-audit	2026-11-28 06:44:00	2026-11-28 06:44:21	0
+devenv-fe-check	2026-11-28 06:44:21	2026-11-28 06:44:50	0
+gitleaks	2026-11-28 06:44:50	2026-11-28 06:44:53	0
+gitleaks-selftest	2026-11-28 06:44:53	2026-11-28 06:44:59	0
+ci-plan-backend	2026-11-28 06:44:59	2026-11-28 06:44:59	0
+ci-plan-frontend	2026-11-28 06:44:59	2026-11-28 06:44:59	0
+ci-plan-security	2026-11-28 06:44:59	2026-11-28 06:44:59	0
+ci-host-compose	2026-11-28 06:44:59	2026-11-28 06:45:00	0
+ci-sim-backend	2026-11-28 06:45:00	2026-11-28 06:46:24	0
+ci-sim-frontend	2026-11-28 06:46:24	2026-11-28 06:47:32	0
+ci-sim-security	2026-11-28 06:47:32	2026-11-28 06:47:42	0
+
+## 负载（1 分钟平均）
+actionlint start=2.56
+baseline-selftest start=2.56
+ci-host-compose start=3.70
+ci-plan-backend start=3.70
+ci-plan-frontend start=3.70
+ci-plan-security start=3.70
+ci-sim-backend gate=3.70
+ci-sim-frontend gate=4.33
+ci-sim-security start=5.64
+devenv-audit start=2.93
+devenv-fe-check start=3.34
+devenv-lint start=3.15
+gitleaks start=3.19
+gitleaks-selftest start=3.19
+policy-selftest start=2.56
+workflow-policy start=2.56
+重跑：无
+
+## actionlint
+镜像：rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9；退出码 0，无输出
+
+## 工作流策略检查
+通过：只引用 GITHUB_TOKEN 这一个 secret（实际：GITHUB_TOKEN）
+通过：工作流默认权限只有 contents: read（实际：{"contents":"read"}）
+通过：同一分支的旧运行自动取消
+通过：触发：PR、推送到 main、手动、每周定时
+通过：所有 run 步骤显式使用 bash（带 -o pipefail，`| tee` 不会吞掉失败）
+通过：作业名固定为 backend、frontend、security（实际：backend、frontend、security）
+通过：backend 作业在定时触发时跳过
+通过：backend 作业不另加权限（沿用 contents: read）
+通过：frontend 作业在定时触发时跳过
+通过：frontend 作业不另加权限（沿用 contents: read）
+通过：security 作业在所有触发下都运行（含定时）
+通过：security 作业权限为 contents: read 与 pull-requests: read（实际：{"contents":"read","pull-requests":"read"}）
+通过：security 作业检出完整历史（fetch-depth: 0）
+通过：gitleaks 关闭了结果制品上传
+通过：gitleaks 不在 PR 上发评论
+通过：gitleaks 固定版本（8.24.3）
+通过：第三方 Action 都固定到 40 位提交哈希（共 8 处）
+通过：所有上传的制品都设置了不超过 7 天的保留期（1 处）
+通过：上传的制品不含环境文件
+通过：检出都不在工作区保留凭据（persist-credentials: false）
+通过：Node 版本与 dev 镜像一致（CI 22.22.2，镜像 22.22.2）
+通过：pnpm 版本与 dev 镜像一致（CI 10.34.9，镜像 10.34.9）
+通过：三个作业都与 dev 镜像一样用 npm 全局安装 pnpm（3 处）
+通过：TZ 与 dev 容器一致（CI Asia/Shanghai，compose Asia/Shanghai）
+通过：SKIP_INSTALL_SIMPLE_GIT_HOOKS 与 dev 容器一致（CI 1，compose 1）
+通过：npm_config_registry 与 dev 容器一致（CI https://registry.npmjs.org/，compose https://registry.npmjs.org/）
+通过：数据库地址指向 compose 的端口映射（127.0.0.1:13307，compose 127.0.0.1:13307:3306）
+通过：Redis 地址指向 compose 的端口映射（127.0.0.1:16379，compose 127.0.0.1:16379:6379）
+通过：数据库口令与 compose 的缺省值一致
+通过：Redis 口令与 compose 的缺省值一致
+通过：backend 作业用仓库的 compose 配置起 mysql 与 redis 并等到健康
+策略检查全部通过
+
+## 策略检查的变异自测
+通过：原样副本通过（退出码 0）
+通过：去掉 defaults.run.shell（pipefail）（退出码 1）
+通过：引用额外的 secret（退出码 1）
+通过：Action 改用标签而不是提交哈希（退出码 1）
+通过：工作流默认权限放宽为 write（退出码 1）
+通过：frontend 作业去掉定时跳过（退出码 1）
+通过：gitleaks 打开结果制品上传（退出码 1）
+通过：制品保留期改为 30 天（退出码 1）
+通过：检出保留凭据（退出码 1）
+通过：时区与 dev 容器不一致（退出码 1）
+通过：数据库端口与 compose 映射不一致（退出码 1）
+通过：改用 corepack 安装 pnpm（退出码 1）
+策略检查变异自测全部通过
+
+## 基线脚本自测
+通过：后端全量 lint 出现基线之外的问题文件时失败（退出码 1）
+通过：后端自有目录出现 lint 问题时失败（退出码 1）
+通过：去掉临时文件后后端全量 lint 与基线比较通过（退出码 0）
+通过：去掉临时文件后后端自有目录 lint 通过（退出码 0）
+通过：前端全量 lint 出现基线之外、只有警告的问题文件时失败（CI=true）（退出码 1）
+通过：前端自有目录出现 lint 错误时失败（CI=true）（退出码 1）
+通过：去掉临时文件后前端全量 lint 与基线比较通过（CI=true）（退出码 0）
+通过：出现基线之外的高危漏洞记录时失败（退出码 1）
+通过：只有基线内的高危与中危记录时通过（退出码 0）
+通过：pnpm audit 本身失败（输出 error）时判定失败（退出码 3）
+通过：没有基线文件时任何高危都失败（退出码 1）
+通过：没有基线文件、也没有高危与严重时通过（退出码 0）
+自测全部通过
+补充：上游目录多出只有警告的临时文件时，报告的新增文件（CI=true）：
+frontend 全量 lint：当前有问题的文件 38 个，基线 37 个；62 个错误，27 个警告
+基线之外新增了有问题的文件：
+src/zz-ci-selftest.ts
+退出码 1
+
+## devenv 子命令
+后端项目自有目录 lint：0 错误 0 警告
+backend 全量 lint：当前有问题的文件 12 个，基线 12 个；17 个错误，0 个警告
+通过：问题文件集合是基线的子集，自有范围内为 0
+frontend 全量 lint：当前有问题的文件 37 个，基线 37 个；62 个错误，26 个警告
+通过：问题文件集合是基线的子集，自有范围内为 0
+backend 依赖漏洞（生产依赖）：高危 95 条、严重 7 条（按公告编号与包名去重）
+通过：高危与严重漏洞都在基线内
+frontend 依赖漏洞（生产依赖）：高危 4 条、严重 0 条（按公告编号与包名去重）
+通过：高危与严重漏洞都在基线内
+fe:check：Found 0 warnings and 0 errors.； Tests 46 passed (46)；构建✓ built in 5.29s
+
+## gitleaks 8.24.3（完整历史，本仓库配置）
+2:44PM INF 69 commits scanned.
+2:44PM INF no leaks found
+
+## gitleaks 允许清单自测
+通过：只用默认规则：检出 U1 的 10 处示例 JWT（10 处，退出码 1）
+通过：用本仓库配置：0 处（0 处，退出码 0）
+通过：新提交改动被放行的文件：检出 1 处（1 处，退出码 1）
+通过：这 1 处由 jwt 规则检出（ 1 jwt,）
+通过：新提交在允许清单的同一路径下新建文件：两处都检出（提交与路径是同时满足才放行）（2 处，退出码 1）
+gitleaks 允许清单自测全部通过
+
+## gitleaks 8.24.3 允许清单写法实测（第 2 轮之后）
+A：[allowlist] 只写 commits；B：[allowlist] commits + paths + condition = "AND"；C：[allowlist] commits + paths；
+D：顶层 [[allowlists]] 只写 commits；E：[[rules]] id = "jwt" 下的 [[rules.allowlists]]，commits + paths + condition = "AND"（采用）
+“现有历史”应为 0（10 处示例 JWT 被放行）；“加同路径新提交后”应为 1（根目录新建同名文件的提交不应被放行）
+A 现有历史：0
+B 现有历史：0
+C 现有历史：0
+D 现有历史：10
+E 现有历史：0
+A 加同路径新提交后：1
+B 加同路径新提交后：0
+C 加同路径新提交后：0
+D 加同路径新提交后：11
+E 加同路径新提交后：1
+
+## CI 等价运行：backend 作业（全新 dev 镜像容器，--network host，ci.yml 的环境变量，干净副本）
+01 覆盖 actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683：由干净副本代替：只含入库文件与本次将要提交的新文件
+02 覆盖 actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020：由 dev 镜像的 Node 代替（版本一致由策略检查核对）
+03 容器 安装 pnpm
+04 宿主 启动 mysql 与 redis（与本机相同的 compose 配置）：docker compose up -d --wait mysql redis
+05 容器 安装后端依赖
+06 容器 类型检查
+07 容器 单元测试
+08 容器 项目自有目录 lint
+09 容器 全量 lint 与基线比较
+10 容器 集成测试
+11 覆盖 失败时上传测试输出与日志：只在失败时运行，本地不模拟上传
+[ci-sim] 干净副本：1554 个文件；Node v22.22.2；TZ=Asia/Shanghai；CI=true
+[ci-sim] ✓ 安装 pnpm（2 秒）
+Done in 7.5s
+[ci-sim] ✓ 安装后端依赖（9 秒）
+[ci-sim] ✓ 类型检查（4 秒）
+Test Suites: 19 passed, 19 total
+Tests:       214 passed, 214 total
+[ci-sim] ✓ 单元测试（7 秒）
+后端项目自有目录 lint：0 错误 0 警告
+[ci-sim] ✓ 项目自有目录 lint（5 秒）
+backend 全量 lint：当前有问题的文件 12 个，基线 12 个；17 个错误，0 个警告
+[ci-sim] ✓ 全量 lint 与基线比较（7 秒）
+Test Suites: 11 passed, 11 total
+Tests:       148 passed, 148 total
+[ci-sim] ✓ 集成测试（48 秒）
+[ci-sim] 作业的全部 run 步骤通过
+
+## CI 等价运行：frontend 作业（全新 dev 镜像容器，--network host，ci.yml 的环境变量，干净副本）
+01 覆盖 actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683：由干净副本代替：只含入库文件与本次将要提交的新文件
+02 覆盖 actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020：由 dev 镜像的 Node 代替（版本一致由策略检查核对）
+03 容器 安装 pnpm
+04 容器 安装前端依赖
+05 容器 前端检查（类型检查、自有目录 lint、单测、构建）
+06 容器 全量 lint 与基线比较
+07 容器 E2E 代码类型检查
+[ci-sim] 干净副本：1554 个文件；Node v22.22.2；TZ=Asia/Shanghai；CI=true
+[ci-sim] ✓ 安装 pnpm（2 秒）
+Done in 14.7s using pnpm v10.10.0
+[ci-sim] ✓ 安装前端依赖（17 秒）
+ Test Files  6 passed (6)
+      Tests  46 passed (46)
+[ci-sim] ✓ 前端检查（类型检查、自有目录 lint、单测、构建）（42 秒）
+frontend 全量 lint：当前有问题的文件 37 个，基线 37 个；62 个错误，26 个警告
+[ci-sim] ✓ 全量 lint 与基线比较（1 秒）
+added 15 packages in 984ms
+[ci-sim] ✓ E2E 代码类型检查（2 秒）
+[ci-sim] 作业的全部 run 步骤通过
+
+## CI 等价运行：security 作业（全新 dev 镜像容器，--network host，ci.yml 的环境变量，干净副本）
+01 覆盖 actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683：由干净副本代替：只含入库文件与本次将要提交的新文件
+02 覆盖 actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020：由 dev 镜像的 Node 代替（版本一致由策略检查核对）
+03 容器 安装 pnpm
+04 容器 依赖漏洞检查（后端）
+05 容器 依赖漏洞检查（前端）
+06 覆盖 密钥扫描（gitleaks）：由同版本 gitleaks 镜像对完整历史的扫描与允许清单自测覆盖
+[ci-sim] 干净副本：1554 个文件；Node v22.22.2；TZ=Asia/Shanghai；CI=true
+[ci-sim] ✓ 安装 pnpm（2 秒）
+backend 依赖漏洞（生产依赖）：高危 95 条、严重 7 条（按公告编号与包名去重）
+[ci-sim] ✓ 依赖漏洞检查（后端）（5 秒）
+frontend 依赖漏洞（生产依赖）：高危 4 条、严重 0 条（按公告编号与包名去重）
+[ci-sim] ✓ 依赖漏洞检查（前端）（2 秒）
+[ci-sim] 作业的全部 run 步骤通过
+
+## 前两轮发现并已修正的问题
+第 1 轮：策略检查脚本找不到 yaml 依赖（MODULE_NOT_FOUND）：改为按工作目录解析；其余各项通过（backend 作业的命令在 dev 容器内的干净副本中运行）。
+第 1 轮之后（核对发现，未等真实 CI）：GitHub 未显式指定 shell 时不加 pipefail，'测试 | tee 日志' 会吞掉失败；CI 默认时区 UTC 与 dev 容器、MySQL 容器的 Asia/Shanghai 不一致；
+  dev 容器另有依赖源与 SKIP_INSTALL_SIMPLE_GIT_HOOKS 设置；pnpm 在 dev 镜像里用 npm 全局安装。以上都已在 ci.yml 中对齐，并加入策略检查。
+第 2 轮：策略变异自测中“Action 改用标签”一项没有改到文本（perl 把 @11bd… 当作数组插值），转义后通过；
+  gitleaks 用顶层 [[allowlists]] 写的配置在 8.24.3 下被忽略，检出 10 处：改为 jwt 规则下的 [[rules.allowlists]]（见上方写法实测）；
+  前端全量 lint 在 CI=true 下解析出 0 条、lint 自身统计 62 个错误 26 个警告，合计校验判定失败：CI=true 时 oxlint 的默认输出带颜色并改用 Unicode 标记，改为解析 --format json。
+第 2 轮的其余项（actionlint、策略检查、基线自测、devenv 的 lint、audit、fe:check、backend 与 security 作业的等价运行）通过。

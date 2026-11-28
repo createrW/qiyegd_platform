@@ -1,0 +1,15 @@
+# 后端全量 lint 基线：文件 错误数 警告数（按文件比较，不含行号）
+# 由计划 002 U1 的基线 docs/validation/2026-11-27-hardening-logs/u1-be-lint-baseline.txt 迁入（计划 003 U14），内容未改；更新需单独提交并写明原因
+scripts/resetScheduler.ts e=1 w=0
+src/common/decorators/http.decorator.ts e=1 w=0
+src/common/model/response.model.ts e=1 w=0
+src/modules/system/log/services/login-log.service.ts e=2 w=0
+src/modules/system/task/task.dto.ts e=1 w=0
+src/shared/database/typeorm-logger.ts e=3 w=0
+src/shared/helper/helper.module.ts e=1 w=0
+src/shared/mailer/mailer.module.ts e=1 w=0
+src/shared/mailer/mailer.service.ts e=1 w=0
+src/shared/redis/subpub.service.ts e=1 w=0
+src/utils/ip.util.ts e=1 w=0
+src/utils/tool.util.ts e=3 w=0
+TOTAL files=12 errors=17 warnings=0
