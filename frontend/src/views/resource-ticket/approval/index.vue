@@ -30,6 +30,7 @@
 <script setup lang="tsx">
   import { computed, ref, watch } from 'vue';
   import { approvalEmptyText } from '../components/approval-empty-text';
+  import { waitingDurationText } from '../components/constants';
   import MetaLiveRegion from '../components/MetaLiveRegion.vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
   import { useMetaRecovery, within } from '../components/useMetaRecovery';
@@ -63,6 +64,21 @@
 
   const columns: TicketColumn[] = [
     ...ticketColumns({ onOpenDetail: actions.openDetail, showApplicant: true, statusFilter: false, showExpiry: false }),
+    // 计划 003 KTD7：队列由服务端按等待时长排好（等得最久的在前），这里只显示时长，不在当前页内重排
+    {
+      title: '已等待',
+      dataIndex: 'waiting',
+      width: 120,
+      hideInSearch: true,
+      customRender: ({ record }) =>
+        record.status === 'PENDING_APPROVAL' ? (
+          <span class="whitespace-nowrap" data-testid={`waiting-${record.id}`}>
+            {waitingDurationText(record.submittedAt, Date.now())}
+          </span>
+        ) : (
+          '-'
+        ),
+    },
     {
       title: '操作',
       dataIndex: 'ACTION',

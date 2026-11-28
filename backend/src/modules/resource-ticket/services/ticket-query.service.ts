@@ -30,6 +30,9 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, char => `\\${char}`)
 }
 
+/** 列表排序：默认按编号倒序（最新在前）；审批队列看待审批时按等待时长，等得最久的在前 */
+type ListOrder = 'newest' | 'waitingLongest'
+
 /** 仅日期的“止”条件包含当天全天 */
 function endOfDayIfDateOnly(value: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value} 23:59:59.999` : value
@@ -64,8 +67,10 @@ export class TicketQueryService {
       .createQueryBuilder('t')
       .where('t.applicantDeptId = :approvalDeptId', { approvalDeptId: actor.deptId })
       .andWhere('t.applicantId <> :approvalUid', { approvalUid: actor.uid })
-    this.applyFilters(qb, { ...dto, status: dto.status ?? TicketStatus.PENDING_APPROVAL, deptId: undefined }, actor)
-    return this.page(qb, dto, actor)
+    const status = dto.status ?? TicketStatus.PENDING_APPROVAL
+    this.applyFilters(qb, { ...dto, status, deptId: undefined }, actor)
+    // 计划 003 KTD7：只在看待审批时按等待时长排序（先提交的在前），其他状态维持编号倒序
+    return this.page(qb, dto, actor, status === TicketStatus.PENDING_APPROVAL ? 'waitingLongest' : 'newest')
   }
 
   async listTrack(actor: TicketActor, dto: TicketQueryDto): Promise<Pagination<TicketView>> {
@@ -160,8 +165,16 @@ export class TicketQueryService {
       qb.andWhere('t.applicantDeptId = :fDeptId', { fDeptId: filters.deptId })
   }
 
-  private async page(qb: SelectQueryBuilder<TicketEntity>, dto: TicketQueryDto, actor: TicketActor): Promise<Pagination<TicketView>> {
-    const result = await paginate(qb.orderBy('t.id', 'DESC'), { page: dto.page ?? 1, pageSize: dto.pageSize ?? 10 })
+  /**
+   * 服务端分页，排序完全由这里决定（前端不在当前页内重排）。等待时长排序按提交时间升序、同一时间按编号升序，
+   * 排序键唯一，翻页时不重复不遗漏；复合索引 (applicant_dept_id, status, submitted_at, id) 服务于审批队列（计划 003 KTD7）。
+   */
+  private async page(qb: SelectQueryBuilder<TicketEntity>, dto: TicketQueryDto, actor: TicketActor, order: ListOrder = 'newest'): Promise<Pagination<TicketView>> {
+    if (order === 'waitingLongest')
+      qb.orderBy('t.submittedAt', 'ASC').addOrderBy('t.id', 'ASC')
+    else
+      qb.orderBy('t.id', 'DESC')
+    const result = await paginate(qb, { page: dto.page ?? 1, pageSize: dto.pageSize ?? 10 })
     return new Pagination(result.items.map(ticket => toTicketView(ticket, actor, this.config.maxRounds)), result.meta)
   }
 

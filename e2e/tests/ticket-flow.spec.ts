@@ -30,6 +30,42 @@ async function signedIn(browser: Browser, username: string, password?: string): 
   return page
 }
 
+/** 审批页每页条数（界面默认值） */
+const APPROVAL_PAGE_SIZE = 10
+
+/** 审批队列里全部工单的编号，顺序与界面一致（计划 003 KTD7：等得最久的在前） */
+async function approvalQueueIds(manager: Api): Promise<number[]> {
+  const ids: number[] = []
+  for (let pageNo = 1; ; pageNo++) {
+    const result = await manager.get(`/res/tickets/approvals?page=${pageNo}&pageSize=100`)
+    ids.push(...result.data.items.map((item: any) => item.id))
+    if (pageNo >= result.data.meta.totalPages)
+      return ids
+  }
+}
+
+/** 用分页的“跳至”打开审批队列的第 uiPage 页 */
+async function jumpToApprovalPage(page: Page, uiPage: number): Promise<void> {
+  if (uiPage <= 1)
+    return
+  const loaded = page.waitForResponse(response => new RegExp(`/res/tickets/approvals\\?(.*&)?page=${uiPage}(&|$)`).test(response.url()) && response.request().method() === 'GET')
+  const jumper = page.locator('.ant-pagination-options-quick-jumper input')
+  await jumper.fill(String(uiPage))
+  await jumper.press('Enter')
+  await loaded
+}
+
+/**
+ * 审批队列按等待时长排序后，新提交的单排在最后；运行栈里积累的待审批单可能把它挤出第一页。
+ * 经接口找出它在队列中的位置，再打开所在的页。
+ */
+async function showApprovalRow(page: Page, manager: Api, id: number): Promise<void> {
+  const index = (await approvalQueueIds(manager)).indexOf(id)
+  expect(index, `工单 #${id} 应在审批队列中`).toBeGreaterThanOrEqual(0)
+  await jumpToApprovalPage(page, Math.floor(index / APPROVAL_PAGE_SIZE) + 1)
+  await expect(ticketRow(page, id)).toBeVisible()
+}
+
 /** 经接口等到工单的第 round 轮开通失败（fail 模式下每轮 3 次尝试、退避 3s + 9s，约 12 秒） */
 async function waitForRoundFailed(api: Api, id: number, round: number): Promise<any> {
   let detail: any
@@ -101,6 +137,7 @@ test('AE13：员工表单提交 → 主管在审批队列同意 → 详情页自
 
   const manager = await signedIn(browser, 'a_mgr')
   await openListAndWait(manager, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
+  await showApprovalRow(manager, aMgr, id)
   const row = ticketRow(manager, id)
   await expect(row).toContainText(purpose)
   await expect(row).toContainText('张三')
@@ -177,6 +214,11 @@ test('AE1：A 主管的审批队列与追踪页看不到 B 部门工单，直接
   const page = await signedIn(browser, 'a_mgr')
 
   await openListAndWait(page, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
+  // 审批队列按等待时长排序（计划 003 KTD7），若 B 部门的新单被错误放进来也会排在最后：先经接口确认整个队列都没有它，
+  // 再打开最后一页（最新的单所在页）确认界面上也没有
+  const queue = await approvalQueueIds(aMgr)
+  expect(queue).not.toContain(bTicket.id)
+  await jumpToApprovalPage(page, Math.max(1, Math.ceil(queue.length / APPROVAL_PAGE_SIZE)))
   await expect(page.getByTestId(`ticket-link-${bTicket.id}`)).toHaveCount(0)
 
   await openListAndWait(page, '/resource-ticket/track', /\/res\/tickets\?/)
@@ -290,6 +332,33 @@ test('计划 003 U8（AE5）：申请 2 天的工单开通后列表显示“即�
   await expect(page.getByTestId('expires-at')).toContainText('剩余 30 天')
   await expect(page.getByTestId('expires-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（剩余 30 天）$/)
   await screenshot(page, 'u8-02-detail-expires-at')
+})
+
+test('计划 003 U9（AE6）：先后提交 A、B，审批队列里 A 排在 B 之前，且都显示已等待时长', async ({ browser }) => {
+  // 运行栈里积累了其他人的待审批单，队列按等待时长排序后新单会落在最后几页；用平时没有待审批单的 a_emp2 提交，再按申请人筛选
+  const aEmp2 = await Api.login('a_emp2')
+  const first = await submitTicket(aEmp2, `E2E 排序 A ${Date.now()}`)
+  const second = await submitTicket(aEmp2, `E2E 排序 B ${Date.now()}`)
+  try {
+    const page = await signedIn(browser, 'a_mgr')
+    await openListAndWait(page, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
+    const filtered = page.waitForResponse(response => /\/res\/tickets\/approvals\?.*applicant=/.test(response.url()) && response.request().method() === 'GET')
+    await page.getByPlaceholder('姓名关键字').fill('李四')
+    await page.getByRole('button', { name: buttonName('查询') }).click()
+    await filtered
+    const rows = page.locator('tr.ant-table-row')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0).getByTestId(`ticket-link-${first.id}`)).toBeVisible()
+    await expect(rows.nth(1).getByTestId(`ticket-link-${second.id}`)).toBeVisible()
+    for (const ticket of [first, second])
+      await expect(page.getByTestId(`waiting-${ticket.id}`)).toHaveText(/^(不到 1 分钟|\d+ 分钟)$/)
+    await screenshot(page, 'u9-01-approval-queue-oldest-first')
+  }
+  finally {
+    // 撤回本用例的两张，不在运行栈里留下待审批单，下一次运行的筛选结果仍只有新建的两张
+    for (const ticket of [first, second])
+      await aEmp2.post(`/res/tickets/${ticket.id}/withdraw`, { version: ticket.version })
+  }
 })
 
 test('表单重复快速点击“提交”只生成 1 张工单', async ({ browser }) => {
@@ -431,8 +500,9 @@ test('页面元数据加载失败（计划 002 AE5）：审批页仍可审批，
   const reload = page.getByTestId('meta-reload')
   const live = page.getByTestId('meta-live')
 
-  // 列表与审批操作不依赖元数据：入口可见，待审批的行与“同意”按钮都在
+  // 列表与审批操作不依赖元数据：入口可见，待审批的行与“同意”按钮都在（新单可能不在第一页，先打开它所在的页）
   await expect(reload).toBeVisible()
+  await showApprovalRow(page, aMgr, ticket.id)
   await expect(ticketRow(page, ticket.id).getByRole('button', { name: buttonName('同意') })).toBeVisible()
   await screenshot(page, 'meta-04-approval-meta-error')
 

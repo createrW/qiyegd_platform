@@ -1,0 +1,22 @@
+# U9 验证（第二次完整运行）：E2E 逐条结果（chromium 全量）
+✓   1 [chromium] › tests/ticket-flow.spec.ts:121:1 › AE13：员工表单提交 → 主管在审批队列同意 → 详情页自动推进到“已开通”并显示实例信息 (18.0s)
+✓   2 [chromium] › tests/ticket-flow.spec.ts:157:1 › AE8（刷新）：开通进行中刷新详情页，状态与时间线和接口一致；终态后刷新仍一致 (15.0s)
+✓   3 [chromium] › tests/ticket-flow.spec.ts:195:1 › 主管在追踪页导出 CSV 成功下载，文件内容只含本部门工单 (8.5s)
+✓   4 [chromium] › tests/ticket-flow.spec.ts:212:1 › AE1：A 主管的审批队列与追踪页看不到 B 部门工单，直接访问 B 工单详情显示“工单不存在或无权访问” (6.5s)
+✓   5 [chromium] › tests/ticket-flow.spec.ts:233:1 › AE6：模拟云失败后详情页显示失败原因与重试按钮；切回 success 点击重试，最终“已开通” (30.8s)
+✓   6 [chromium] › tests/ticket-flow.spec.ts:258:1 › 计划 003 U7（AE3 / AE4）：轮次用尽后申请人“复制再申请”并提交成功；管理员在详情页填写原因重置轮次后出现“重试开通” (1.1m)
+✓   7 [chromium] › tests/ticket-flow.spec.ts:311:1 › 计划 003 U8（AE5）：申请 2 天的工单开通后列表显示“即将到期”，申请 30 天的显示“剩余 30 天”且无标签；详情页显示到期时间 (9.1s)
+✓   8 [chromium] › tests/ticket-flow.spec.ts:337:1 › 计划 003 U9（AE6）：先后提交 A、B，审批队列里 A 排在 B 之前，且都显示已等待时长 (8.5s)
+✓   9 [chromium] › tests/ticket-flow.spec.ts:364:1 › 表单重复快速点击“提交”只生成 1 张工单 (14.0s)
+✓  10 [chromium] › tests/ticket-flow.spec.ts:380:1 › 页面元数据加载失败：追踪页显示错误态与“重试”，我的申请页显示“重新加载”；接口恢复后点击即恢复 (9.4s)
+✓  11 [chromium] › tests/ticket-flow.spec.ts:427:1 › 页面元数据加载失败（计划 002 AE6）：追踪页重试期间保留入口，仍失败时焦点回到“重试”，恢复后焦点落到当前页签，播报区始终存在 (5.4s)
+✓  12 [chromium] › tests/ticket-flow.spec.ts:471:1 › 页面元数据加载失败（计划 002 AE6）：我的申请页仍失败时焦点回到“重新加载”，恢复后焦点落到“新建申请” (5.0s)
+✓  13 [chromium] › tests/ticket-flow.spec.ts:494:1 › 页面元数据加载失败（计划 002 AE5）：审批页仍可审批，空态不误报“暂无待审批的申请”，恢复后焦点落到审批队列区域 (9.8s)
+✓  14 [chromium] › tests/ticket-flow.spec.ts:536:1 › 详情页并发刷新：先发后到的旧响应不会覆盖操作后的新状态 (6.5s)
+14 passed (3.5m)
+
+# 第一次完整运行：两个既有用例因审批队列改为等得最久的在前而找不到新单（已调整用例）
+✘   1 [chromium] › tests/ticket-flow.spec.ts:85:1 › AE13：员工表单提交 → 主管在审批队列同意 → 详情页自动推进到“已开通”并显示实例信息 (26.0s)
+✘  13 [chromium] › tests/ticket-flow.spec.ts:452:1 › 页面元数据加载失败（计划 002 AE5）：审批页仍可审批，空态不误报“暂无待审批的申请”，恢复后焦点落到审批队列区域 (17.9s)
+Locator: locator('tr.ant-table-row').filter({ has: getByTestId('ticket-link-1117') })
+Locator: locator('tr.ant-table-row').filter({ has: getByTestId('ticket-link-1128') }).getByRole('button', { name: /^\s*同\s*意\s*$/ })

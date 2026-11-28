@@ -161,4 +161,55 @@ describe('数据范围与查询服务（U4）', () => {
     expect(approvals.items[0].allowedActions).toEqual(['APPROVE', 'REJECT'])
     expect(approvals.meta.totalItems).toBe(1)
   })
+
+  describe('审批队列按等待时长排序（计划 003 U9）', () => {
+    /** 再插入 24 条 A 部门待审批（连同 beforeEach 的 1 条共 25 条），提交时间只有 5 个取值，每个取值对应多条工单 */
+    async function insertWaitingTickets(): Promise<void> {
+      const groups = ['2026-11-20 09:00:00.000', '2026-11-21 09:00:00.000', '2026-11-22 09:00:00.000', '2026-11-23 09:00:00.000', '2026-11-24 09:00:00.000']
+      await conn.query('UPDATE res_ticket SET submitted_at = ? WHERE id = ?', [groups[2], ids.aEmp1Pending])
+      for (let i = 0; i < 24; i++) {
+        const applicant = i % 2 === 0 ? USERS.aEmp1 : USERS.aEmp2
+        const id = await insertTicket(conn, { applicant, purpose: `排序夹具 ${i}` })
+        // 组间倒序：先插入的工单提交时间更晚，确认排序不依赖编号
+        await conn.query('UPDATE res_ticket SET submitted_at = ? WHERE id = ?', [groups[4 - Math.floor(i / 5)], id])
+      }
+    }
+
+    async function submittedOrder(): Promise<{ id: number, submittedAt: number }[]> {
+      const [rows] = await conn.query<mysql.RowDataPacket[]>(
+        'SELECT id, submitted_at FROM res_ticket WHERE applicant_dept_id = ? AND applicant_id <> ? AND status = ?',
+        [USERS.aMgr.deptId, USERS.aMgr.uid, TicketStatus.PENDING_APPROVAL],
+      )
+      return rows
+        .map(row => ({ id: Number(row.id), submittedAt: new Date(row.submitted_at).getTime() }))
+        .sort((a, b) => a.submittedAt - b.submittedAt || a.id - b.id)
+    }
+
+    it('covers AE6：25 条待审批（多条提交时间相同）按 pageSize=10 翻 3 页，无重复无遗漏，整体按提交时间升序、同一时间按编号升序', async () => {
+      await insertWaitingTickets()
+      const aMgr = await actorOf(USERS.aMgr)
+      const pages = []
+      for (const page of [1, 2, 3])
+        pages.push(await queries.listApprovals(aMgr, { page, pageSize: 10 }))
+
+      expect(pages.map(result => result.items.length)).toEqual([10, 10, 5])
+      expect(pages[0].meta.totalItems).toBe(25)
+      const seen = pages.flatMap(result => result.items.map(item => item.id))
+      expect(new Set(seen).size).toBe(25)
+      expect(seen).toEqual((await submittedOrder()).map(row => row.id))
+    })
+
+    it('回归：我的申请与追踪列表仍按编号倒序；审批列表筛选其他状态时也按编号倒序', async () => {
+      await insertWaitingTickets()
+      const descending = (items: { id: number }[]) => items.map(item => item.id).every((id, index, all) => index === 0 || all[index - 1] > id)
+      const aMgr = await actorOf(USERS.aMgr)
+      expect(descending((await queries.listMine(await actorOf(USERS.aEmp1), pageAll)).items)).toBe(true)
+      expect(descending((await queries.listTrack(aMgr, pageAll)).items)).toBe(true)
+      expect(descending((await queries.listTrack(await actorOf(USERS.auditor), pageAll)).items)).toBe(true)
+
+      const extraProvisioned = await insertTicket(conn, { applicant: USERS.aEmp1, status: TicketStatus.PROVISIONED, currentRound: 1 })
+      const provisioned = await queries.listApprovals(aMgr, { ...pageAll, status: TicketStatus.PROVISIONED })
+      expect(provisioned.items.map(item => item.id)).toEqual([extraProvisioned, ids.aEmp2Provisioned])
+    })
+  })
 })

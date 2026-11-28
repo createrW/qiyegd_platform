@@ -17,6 +17,7 @@ import {
   TICKET_STATUS_META,
   ticketStatusMeta,
   visibleActions,
+  waitingDurationText,
   workerBadgeOf,
 } from '@/views/resource-ticket/components/constants';
 
@@ -169,6 +170,21 @@ describe('资源工单前端逻辑（U11）', () => {
       if (originalTz === undefined) delete process.env.TZ;
       else process.env.TZ = originalTz;
     }
+  });
+
+  it('计划 003 KTD7：已等待时长按分钟、小时、天显示，负值（客户端时钟偏慢）按 0 处理', () => {
+    const submitted = '2026-11-28T00:00:00.000Z';
+    const base = Date.parse(submitted);
+    const MINUTE = 60_000;
+    const HOUR = 60 * MINUTE;
+    expect(waitingDurationText(submitted, base)).toBe('不到 1 分钟');
+    expect(waitingDurationText(submitted, base + 59_000)).toBe('不到 1 分钟');
+    expect(waitingDurationText(submitted, base + 59 * MINUTE)).toBe('59 分钟');
+    expect(waitingDurationText(submitted, base + HOUR)).toBe('1 小时');
+    expect(waitingDurationText(submitted, base + 25 * HOUR)).toBe('1 天 1 小时');
+    expect(waitingDurationText(submitted, base + 48 * HOUR)).toBe('2 天');
+    expect(waitingDurationText(submitted, base - 5 * MINUTE)).toBe('不到 1 分钟');
+    expect(waitingDurationText('不是时间', base)).toBe('-');
   });
 
   it('计划 003 KTD5：重置轮次复用重试的按钮权限码，与后端 @Perm 一致', () => {

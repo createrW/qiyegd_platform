@@ -1,0 +1,24 @@
+# U9 索引表征：在隔离环境的开发库 qiyegd 上对审批队列查询执行 EXPLAIN（只记录，不作断言）
+# 上下文：a_mgr 的 uid 与部门、res_ticket 总行数与待审批行数
+202	101
+223	34
+
+# 查询：SELECT t.id FROM res_ticket t WHERE t.applicant_dept_id = 101 AND t.applicant_id <> 202 AND t.status = 'PENDING_APPROVAL' ORDER BY t.submitted_at ASC, t.id ASC LIMIT 10 OFFSET 0
+           id: 1
+  select_type: SIMPLE
+        table: t
+   partitions: NULL
+         type: ref
+possible_keys: uk_res_ticket_applicant_request,idx_res_ticket_status_updated,idx_res_ticket_applicant_status,idx_res_ticket_dept_status,idx_res_ticket_dept_status_submitted,idx_res_ticket_status_expires
+          key: idx_res_ticket_dept_status_submitted
+      key_len: 102
+          ref: const,const
+         rows: 25
+     filtered: 97.76
+        Extra: Using where
+EXPLAIN: -> Limit: 10 row(s)  (cost=7.69 rows=10)
+    -> Filter: (t.applicant_id <> 202)  (cost=7.69 rows=24.4)
+        -> Index lookup on t using idx_res_ticket_dept_status_submitted (applicant_dept_id=101, status='PENDING_APPROVAL')  (cost=7.69 rows=25)
+
+VERSION()
+8.4.13

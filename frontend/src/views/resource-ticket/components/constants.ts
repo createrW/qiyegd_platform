@@ -230,6 +230,24 @@ export function expiryText(info: ExpiryInfo): string {
   return `剩余 ${info.daysLeft} 天`;
 }
 
+/**
+ * 审批队列的“已等待”时长（计划 003 KTD7）：按提交时间到当前时间计算，小于 0（客户端时钟偏慢）按 0 处理；
+ * 不足 1 分钟、按分钟、按小时，满 1 天后显示天数与余下的小时。
+ */
+export function waitingDurationText(submittedAt: string, now: number): string {
+  const submittedAtMs = Date.parse(submittedAt);
+  if (Number.isNaN(submittedAtMs)) return '-';
+  const waitedMs = Math.max(0, now - submittedAtMs);
+  const minutes = Math.floor(waitedMs / 60_000);
+  if (minutes < 1) return '不到 1 分钟';
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时`;
+  const days = Math.floor(hours / 24);
+  const restHours = hours % 24;
+  return restHours ? `${days} 天 ${restHours} 小时` : `${days} 天`;
+}
+
 /** 瞬时错误的退避重试：最多 3 次，之后暂停自动刷新 */
 export const POLL_ERROR_RETRY_LIMIT = 3;
 

@@ -184,7 +184,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | --- | --- | --- |
 | `GET /meta` | 仅登录 | 提交资格与原因、数据范围、轮次上限、到期提醒天数 `expiryWarningDays`（计划 003 KTD6）、执行器状态、部门选项（仅 ALL 范围）、枚举标签 |
 | `GET /mine` | `res:ticket:list` | 我的申请 |
-| `GET /approvals` | `res:ticket:approval` | 审批队列（本部门他人提交、默认待审批） |
+| `GET /approvals` | `res:ticket:approval` | 审批队列（本部门他人提交、默认待审批）；看待审批时按 `submitted_at ASC, id ASC` 排序（等得最久的在前，计划 003 KTD7，由复合索引 `(applicant_dept_id, status, submitted_at, id)` 支撑），筛选其他状态时与其他列表一样按 `id DESC` |
 | `GET /` | `res:ticket:track` | 工单追踪（按调用者范围；筛选：状态、申请人、提交时间区间、部门） |
 | `GET /export` | `res:ticket:export` | 导出 CSV（UTF-8 BOM、公式前缀转义、行数上限；计划 003 在末尾追加“到期时间”列，既有列不变）；失败时返回 JSON 业务码 |
 | `GET /export-logs` | `res:ticket:export` | 导出日志（仅 ALL 范围） |
