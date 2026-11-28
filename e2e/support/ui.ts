@@ -35,7 +35,9 @@ export async function loginUI(page: Page, username: string, password: string = D
   await page.getByPlaceholder('a123456').fill(password)
   await page.getByPlaceholder('验证码').fill(answer)
   await page.getByRole('button', { name: buttonName('登录') }).click()
-  await page.waitForURL(url => !url.hash.startsWith('#/login'), { timeout: 30_000 })
+  // 布局与首页是懒加载的路由组件，要等它们经 vite dev 加载完，地址才会离开登录页；每个用例又都是没有缓存的新浏览器上下文。
+  // 宿主机负载高时这一步出现过 30 秒没完成的情况（当时登录接口 3 秒内就已返回），所以与上面的首次加载用同一档等待
+  await page.waitForURL(url => !url.hash.startsWith('#/login'), { timeout: 90_000 })
 }
 
 export async function openPage(page: Page, hashPath: string): Promise<void> {
