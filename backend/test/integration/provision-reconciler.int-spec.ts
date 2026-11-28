@@ -20,6 +20,7 @@ import { ExecuteOutcome, ProvisionExecutorService } from '~/modules/resource-tic
 import {
   ORPHANED_EXECUTION_CODE,
   ProvisionReconcilerService,
+  RECONCILE_INTERVAL_NAME,
   RECONCILE_REQUEUE_LIMIT_CODE,
   ReconcileAction,
   ReconcileReport,
@@ -604,6 +605,86 @@ describe('对账器（U10）', () => {
       expect((await events(ticketId)).map(event => event.event_type)).not.toContain(TicketEventType.EXECUTION_REQUEUED)
       const live = await queue.getJobs(['waiting', 'active', 'delayed', 'paused'])
       expect(live.filter(job => String(job.id) === `exec-${executionId}`)).toHaveLength(1)
+    })
+  })
+
+  describe('关闭（计划 003 U16）', () => {
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+    let lines: string[]
+
+    /** 与模块内对账器共享依赖、只覆盖时间参数的对账器，扫描本身由测试替换以便控制它何时结束 */
+    function reconcilerWith(overrides: Partial<typeof cfg>): ProvisionReconcilerService {
+      return new ProvisionReconcilerService(
+        moduleRef.get(EntityManager),
+        moduleRef.get(TicketEventService),
+        moduleRef.get(ProvisionQueueService),
+        moduleRef.get(SchedulerRegistry),
+        { ...cfg, ...overrides },
+      )
+    }
+
+    beforeEach(() => {
+      lines = []
+      for (const level of ['log', 'warn', 'error'] as const) {
+        jest.spyOn(Logger.prototype, level).mockImplementation((message: unknown) => {
+          lines.push(String(message))
+        })
+      }
+    })
+
+    afterEach(() => {
+      jest.restoreAllMocks()
+      const scheduler = moduleRef.get(SchedulerRegistry)
+      if (scheduler.doesExist('interval', RECONCILE_INTERVAL_NAME))
+        scheduler.deleteInterval(RECONCILE_INTERVAL_NAME)
+    })
+
+    it('进行中的扫描完成后关闭钩子才返回；关闭后定时器已清除，不再启动新扫描', async () => {
+      const shutdown = reconcilerWith({ reconcileIntervalMs: 50 })
+      let finishScan: () => void = () => {}
+      const scan = jest.spyOn(shutdown, 'reconcile').mockImplementation(() => new Promise((resolve) => {
+        finishScan = () => resolve({ scanned: 0, results: [] } as never)
+      }))
+      shutdown.onApplicationBootstrap()
+      expect(scan).toHaveBeenCalledTimes(1)
+
+      let closed = false
+      const closing = shutdown.beforeApplicationShutdown().then(() => {
+        closed = true
+      })
+      // 超过两个定时周期：钩子仍在等，且没有启动第二次扫描
+      await wait(150)
+      expect(closed).toBe(false)
+      expect(scan).toHaveBeenCalledTimes(1)
+
+      finishScan()
+      await closing
+      expect(moduleRef.get(SchedulerRegistry).doesExist('interval', RECONCILE_INTERVAL_NAME)).toBe(false)
+      await wait(150)
+      expect(scan).toHaveBeenCalledTimes(1)
+      expect(lines).toContain('event=reconcile.stopped state=scan_finished src=ProvisionReconcilerService')
+    })
+
+    it('进行中的扫描超过等待上限时，关闭钩子按时返回并记录 scan_abandoned', async () => {
+      const shutdown = reconcilerWith({ reconcileShutdownWaitMs: 200 })
+      jest.spyOn(shutdown, 'reconcile').mockImplementation(() => new Promise(() => {}))
+      shutdown.onApplicationBootstrap()
+
+      const startedAt = Date.now()
+      await shutdown.beforeApplicationShutdown()
+      const elapsed = Date.now() - startedAt
+      expect(elapsed).toBeGreaterThanOrEqual(190)
+      expect(elapsed).toBeLessThan(2000)
+      expect(lines).toContain('event=reconcile.stopped state=scan_abandoned timeoutMs=200 src=ProvisionReconcilerService')
+    })
+
+    it('空闲时关闭立即返回并记录 idle', async () => {
+      const shutdown = reconcilerWith({})
+      jest.spyOn(shutdown, 'reconcile').mockImplementation(async () => ({ scanned: 0, results: [] }) as never)
+      shutdown.onApplicationBootstrap()
+      await wait(20)
+      await shutdown.beforeApplicationShutdown()
+      expect(lines).toContain('event=reconcile.stopped state=idle src=ProvisionReconcilerService')
     })
   })
 })

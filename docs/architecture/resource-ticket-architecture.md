@@ -183,6 +183,13 @@ worker 崩溃恢复路径：进行中的尝试留在 RUNNING，租约 7 秒后�
 
 worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过期）与 `res:worker:last-seen`（24 小时过期）；正常退出时删除在线键。`GET /api/res/tickets/meta` 以在线键是否存在判定在线，并返回最近心跳时间。前端徽标独立于工单轮询，每 5 秒刷新一次；离线且工单开通中时提示“开通将在执行器恢复后继续”。
 
+计划 003 的补充（KTD12、KTD13）：
+
+- 心跳写入受 Redis 等待上限约束，上一次未完成时跳过本次；ioredis 的 MULTI 在单条命令出错时不会拒绝，所以逐条检查 `exec()` 的结果，全部无错才算写成功，成功后才刷新容器内的 `/tmp/res-worker-heartbeat`（路径可由 `RES_WORKER_HEARTBEAT_FILE` 覆盖）。启动时先删除遗留文件，正常退出时删除文件与在线键。
+- compose 中 worker 的健康检查判断心跳文件 30 秒内被更新过（`interval` 5 秒、`timeout` 3 秒、`retries` 2、`start_period` 60 秒），心跳停止后 30–40 秒转为 unhealthy；`stop_grace_period` 30 秒。不健康只用于可见性，compose 不会因此重启容器。
+- 启动（`worker/worker-bootstrap.ts`）：从创建应用上下文（含首次心跳）到队列就绪必须在 `RES_WORKER_STARTUP_TIMEOUT_MS`（缺省 60 秒）内完成，超时或启动抛错都记录结构化日志后以 1 退出；未处理的拒绝与未捕获异常同样记录后以 1 退出，交给重启策略拉起。启动阶段的日志直接写标准错误，因为应用日志器接管之前的日志会被缓存。
+- 关闭：对账器在数据库与队列连接关闭之前（`beforeApplicationShutdown`）清除定时器、不再启动新扫描，并等进行中的扫描结束，最多 10 秒；超时只记日志，未完成的行事务由数据库回滚，下次启动后重新对账。
+
 ## 11. 接口清单
 
 工单接口前缀 `/api/res/tickets`（需登录；业务错误沿用上游约定：HTTP 200 + 业务码）：

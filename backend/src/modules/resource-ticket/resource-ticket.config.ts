@@ -42,6 +42,12 @@ export interface ResTicketConfig {
   exportMaxRows: number
   heartbeatIntervalMs: number
   heartbeatTtlSeconds: number
+  /** 心跳写 Redis 成功后刷新的文件，worker 容器的健康检查以它的更新时间判断进程是否活着（计划 003 KTD12） */
+  heartbeatFile: string
+  /** worker 从创建应用上下文（含首次心跳）到队列就绪的上限，超时以 1 退出（计划 003 KTD13） */
+  workerStartupTimeoutMs: number
+  /** 关闭时等待进行中的对账扫描结束的上限（计划 003 KTD13） */
+  reconcileShutdownWaitMs: number
   mockCloud: {
     enabled: boolean
     token: string
@@ -86,6 +92,9 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
     exportMaxRows: intEnv(env, 'RES_EXPORT_MAX_ROWS', 5000),
     heartbeatIntervalMs: 5000,
     heartbeatTtlSeconds: 15,
+    heartbeatFile: (env.RES_WORKER_HEARTBEAT_FILE ?? '/tmp/res-worker-heartbeat').trim(),
+    workerStartupTimeoutMs: intEnv(env, 'RES_WORKER_STARTUP_TIMEOUT_MS', 60_000),
+    reconcileShutdownWaitMs: 10_000,
     mockCloud: {
       enabled: boolEnv(env, 'MOCK_CLOUD_ENABLED'),
       token: (env.MOCK_CLOUD_TOKEN ?? '').trim(),

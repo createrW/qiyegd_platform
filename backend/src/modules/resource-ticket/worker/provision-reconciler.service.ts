@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnApplicationBootstrap } from '@nestjs/common'
+import { BeforeApplicationShutdown, Inject, Injectable, OnApplicationBootstrap } from '@nestjs/common'
 import { SchedulerRegistry } from '@nestjs/schedule'
 import { InjectEntityManager } from '@nestjs/typeorm'
 import { EntityManager } from 'typeorm'
@@ -84,9 +84,12 @@ interface RowOutcome {
  * 跳过该行、不计数；其余错误另开短事务把该行的对账失败计数加 1，达到上限的行退出候选集。
  */
 @Injectable()
-export class ProvisionReconcilerService implements OnApplicationBootstrap {
+export class ProvisionReconcilerService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly log = new ResLog(ProvisionReconcilerService.name)
   private running = false
+  /** 关闭开始后不再启动新扫描（计划 003 KTD13） */
+  private stopping = false
+  private currentScan: Promise<void> | null = null
   private lastScan: ReconcileScanStats | null = null
   private lastSuccessfulScan: ReconcileScanStats | null = null
 
@@ -109,20 +112,51 @@ export class ProvisionReconcilerService implements OnApplicationBootstrap {
     return { last: this.lastScan, lastSuccessful: this.lastSuccessfulScan }
   }
 
-  /** 定时入口：防重入标志保证同一进程内扫描不重叠，异常只记录不抛出 */
+  /** 定时入口：防重入标志保证同一进程内扫描不重叠，关闭开始后不再启动；异常只记录不抛出 */
   private async runSafely(): Promise<void> {
-    if (this.running)
+    if (this.running || this.stopping)
       return
     this.running = true
+    const scan = this.reconcile().then(
+      () => undefined,
+      (error) => {
+        this.log.error('reconcile.crashed', { errorClass: errorClassOf(error) })
+      },
+    )
+    this.currentScan = scan
     try {
-      await this.reconcile()
-    }
-    catch (error) {
-      this.log.error('reconcile.crashed', { errorClass: errorClassOf(error) })
+      await scan
     }
     finally {
       this.running = false
+      this.currentScan = null
     }
+  }
+
+  /**
+   * 关闭（计划 003 KTD13）：在数据库与队列连接关闭之前执行。清除定时器、不再启动新扫描，
+   * 再等进行中的扫描结束，最多 reconcileShutdownWaitMs；超时只记日志，未完成的行事务由数据库回滚，下次启动后重新对账。
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    this.stopping = true
+    if (this.scheduler.doesExist('interval', RECONCILE_INTERVAL_NAME))
+      this.scheduler.deleteInterval(RECONCILE_INTERVAL_NAME)
+    const scan = this.currentScan
+    if (!scan) {
+      this.log.info('reconcile.stopped', { state: 'idle' })
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finished = await Promise.race([
+      scan.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), this.config.reconcileShutdownWaitMs)
+      }),
+    ]).finally(() => clearTimeout(timer))
+    if (finished)
+      this.log.info('reconcile.stopped', { state: 'scan_finished' })
+    else
+      this.log.warn('reconcile.stopped', { state: 'scan_abandoned', timeoutMs: this.config.reconcileShutdownWaitMs })
   }
 
   async reconcile(): Promise<ReconcileReport> {

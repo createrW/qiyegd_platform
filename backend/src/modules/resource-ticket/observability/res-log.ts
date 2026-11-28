@@ -71,10 +71,11 @@ export function formatResLog(event: string, fields: ResLogFields = {}, source?: 
 
 /** 错误的类别：错误名，带驱动或系统错误码时附在后面（如 Error:ECONNREFUSED），不含错误原文 */
 export function errorClassOf(error: unknown): string {
-  if (!(error instanceof Error))
+  // 按 name 字段识别而不是 instanceof：别的执行上下文（vm、Jest 沙箱里的 Node 内置模块）抛出的错误不是当前上下文 Error 的实例
+  if (typeof error !== 'object' || error === null || typeof (error as { name?: unknown }).name !== 'string')
     return typeof error
-  const code = (error as { code?: unknown }).code
-  return typeof code === 'string' && code !== '' ? `${error.name}:${code}` : error.name
+  const { name, code } = error as { name: string, code?: unknown }
+  return typeof code === 'string' && code !== '' ? `${name}:${code}` : name
 }
 
 /** 经 Nest Logger 输出结构化日志的薄封装，每个类各持一个 */

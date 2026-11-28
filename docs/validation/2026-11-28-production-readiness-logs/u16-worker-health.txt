@@ -1,0 +1,18 @@
+# U16 运行栈：worker 按新配置重建后的健康状态
+worker 容器启动于 2026-11-28T13:26:21.421932305Z
+healthcheck: {"Test":["CMD","node","-e","const s=require('node:fs').statSync('/tmp/res-worker-heartbeat',{throwIfNoEntry:false});process.exit(s&&Date.now()-s.mtimeMs<30000?0:1)"],"Interval":5000000000,"Timeout":3000000000,"StartPeriod":60000000000,"Retries":2}
+stop_grace_period（StopTimeout 秒）: 30
+worker 健康状态=healthy，自本脚本开始约 6 秒
+心跳文件距今 1 秒，内容 1795872387196
+
+# 崩溃恢复、多副本、Redis 故障三个实验跑完之后
+worker 容器启动于 2026-11-28T13:30:19.200274299Z
+healthcheck: {"Test":["CMD","node","-e","const s=require('node:fs').statSync('/tmp/res-worker-heartbeat',{throwIfNoEntry:false});process.exit(s&&Date.now()-s.mtimeMs<30000?0:1)"],"Interval":5000000000,"Timeout":3000000000,"StartPeriod":60000000000,"Retries":2}
+stop_grace_period（StopTimeout 秒）: 30
+worker 健康状态=healthy，自本脚本开始约 0 秒
+心跳文件距今 2 秒，内容 1795872800110
+
+# 三个回归实验的结论行
+[devenv] crash-test 全部通过
+[devenv] multi-worker-test 全部通过：对照组 1 轮，kill 组 3 轮
+[devenv] redis-fault-test all 全部通过

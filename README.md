@@ -153,6 +153,7 @@ scripts/devenv.sh demo --reset
 | `RES_REDIS_OP_TIMEOUT_MS`（3000） | 入队与对账补投等待 Redis 的上限，必须小于执行租约 |
 | `RES_RECONCILE_FAILURE_LIMIT`（5）、`RES_REQUEUE_LIMIT`（5） | 同一轮次对账连续失败多少次后暂停对它的对账；同一轮次最多补投几次，超过即按失败收尾 |
 | `RES_EXPIRY_WARNING_DAYS`（3） | 已开通资源剩余天数不超过该值时，列表标记“即将到期” |
+| `RES_WORKER_STARTUP_TIMEOUT_MS`（60000）、`RES_WORKER_HEARTBEAT_FILE`（`/tmp/res-worker-heartbeat`） | worker 从启动到队列就绪的上限，超时以 1 退出；心跳成功后刷新的文件，worker 容器的健康检查看它 30 秒内是否更新过 |
 | `RES_EXPORT_MAX_ROWS`（5000） | 单次导出行数上限 |
 | `MOCK_CLOUD_ENABLED`（false）、`MOCK_CLOUD_TOKEN`、`MOCK_CLOUD_BASE_URL`（`http://api:7001`） | 模拟云开关、内部令牌（至少 32 位）、worker 调用地址；`NODE_ENV=production` 时开启即拒绝启动 |
 | `MOCK_CLOUD_TIMEOUT_DELAY_MS`（6500） | `timeout` 模式下模拟云的响应延迟，必须介于调用超时与“调用超时加退避基数”之间 |

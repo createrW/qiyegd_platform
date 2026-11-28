@@ -357,3 +357,53 @@
 - **与计划的差异**：
   - 中间件注册放在新增的 `ProbeModule` 里，由 `ResourceTicketModule` 导入，而不是直接在 `ResourceTicketModule` 实现 `configure`。这样集成测试只需装配探针与依赖，不必拉起依赖 bull 与配置模块的整个工单模块。
   - 两条路径各用一个中间件类，避免在中间件里解析路径：middie 挂载中间件时会改写 `req.url`。
+
+## 11. worker 健康状态、启动与关闭兜底（U16）
+
+- **改动**：
+  - 心跳服务：
+    - 启动时先删除遗留的心跳文件；
+    - 每次写 Redis 受等待上限约束，定时心跳在上一次未完成时跳过本次；
+    - 逐条检查 `exec()` 的结果（ioredis 的 MULTI 在单条命令出错时不会拒绝），全部无错，或事务未被中止，才算写成功；
+    - 写成功后才刷新 `/tmp/res-worker-heartbeat`，写文件失败只记日志；
+    - 关闭时删除文件与在线键；
+    - 日志改为结构化事件 `heartbeat.started/skipped/failed/file_failed`。
+  - 新增 `worker/worker-bootstrap.ts`：
+    - `startWorker` 让"创建应用上下文（含首次心跳）到队列就绪"必须在 `RES_WORKER_STARTUP_TIMEOUT_MS`（缺省 60 秒）内完成，超时或抛错都记录 `worker.startup_timeout` / `worker.startup_failed` 后以 1 退出；超时之后才完成的启动结果被忽略。
+    - `installProcessHandlers` 让未处理的拒绝与未捕获异常记录结构化日志后以 1 退出。
+    - 启动阶段的日志直接写标准错误：应用日志器接管之前，Nest 会缓存日志。
+    - `worker.ts` 改为调用这两个函数。
+  - 对账器新增 `beforeApplicationShutdown`，在数据库与队列连接关闭之前执行：清除定时器、不再启动新扫描，等进行中的扫描结束，最多 10 秒；结果记为 `reconcile.stopped`，状态为 `idle`、`scan_finished` 或 `scan_abandoned`。
+  - compose：
+    - worker 新增健康检查，心跳文件 30 秒内被更新过才算健康：`interval` 5 秒、`timeout` 3 秒、`retries` 2、`start_period` 60 秒；
+    - 新增 `stop_grace_period: 30s`。
+  - 配置新增 `heartbeatFile`、`workerStartupTimeoutMs`、`reconcileShutdownWaitMs`。
+  - README 配置表与架构说明第 10 节已同步。
+- **顺带修正**：
+  - `errorClassOf` 原来用 `instanceof Error` 判断，Node 内置模块（如 fs）在 Jest 沙箱里抛出的错误不是当前上下文 `Error` 的实例，会被记成 `object`。
+  - 改为按 `name` 字段识别，并补了一个用 `vm.runInNewContext` 构造跨上下文错误的单测。
+  - 生产环境里不会出现跨上下文的情况，这一改动只是让识别更稳妥，并让测试有意义。
+- **先失败后通过**：临时去掉四处实现，相关用例共失败 6 个：
+  - 心跳逐条检查 `exec()` 结果、跳过未完成的心跳：心跳单测 2 个失败；
+  - 启动超时计时器（改为 1000 倍时长）：启动单测 2 个失败；
+  - 对账器关闭时的等待：集成用例 2 个失败。
+  - 随后三个文件按备份还原，SHA-256 一致。
+- **测试**（各项开始时负载 2.3–4.3，没有重跑）：
+  - `scripts/devenv.sh test`：19 个套件、212 个用例通过，新增 11 个：
+    - 心跳 6 个：启动删遗留文件并在成功后重写、首次心跳失败时启动抛错且不写文件、`exec` 结果含错或事务中止时不刷新文件、Redis 不答复时等待上限后失败且期间的定时心跳被跳过、写文件失败只记日志、关闭时删除文件与在线键；
+    - 启动兜底 5 个：创建上下文不完成时超时退出、队列不就绪时超时退出且忽略迟到的结果、正常就绪不退出、启动抛错退出、两种进程级异常都记录并退出。
+  - `scripts/devenv.sh test:int`：9 个套件、141 个用例通过，新增对账器关闭 3 个：
+    - 扫描完成后关闭钩子才返回，定时器已清除，之后不再扫描；
+    - 扫描超过上限时按时返回并记 `scan_abandoned`；
+    - 空闲时立即返回。
+  - 项目自有目录 lint 门禁：106 个文件，0 错误 0 警告。第一次运行报了 2 个错误，一个是测试里一行写了两条语句，一个是测试标题以大写字母开头；修正后重跑门禁与这两个单测文件（11 个用例）都通过。
+  - `scripts/devenv.sh build` 与 `up` 之后：
+    - worker 按新配置重建，约 6 秒为 healthy，心跳文件 1 秒前刚刷新，`StopTimeout` 为 30 秒；
+    - API 验收 5 个套件、11 个用例通过；
+    - 回归跑了 `crash-test`、`multi-worker-test`（对照组 1 轮、kill 组 3 轮）与 `redis-fault-test all`，全部通过；
+    - 三个实验跑完后 worker 仍为 healthy，心跳文件 2 秒前刚刷新。
+    - 记录见 `2026-11-28-production-readiness-logs/u16-worker-health.txt`。
+  - SIGTERM 下的关闭顺序，以及心跳停止后转为 unhealthy 的运行栈证据，由 U12 提供。
+- **与计划的差异**：
+  - 首次心跳失败时启动直接失败（以 1 退出、交给重启策略），而不是带着失败的心跳继续运行。理由：首次心跳是计划 KTD13 所说的启动的一部分，Redis 不可用时队列也无法就绪。
+  - 启动失败与进程级异常的日志包含 `errorMessage`（截断到 200 字）。启动失败多为配置或依赖问题，只有错误类别不足以定位。

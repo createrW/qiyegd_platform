@@ -134,6 +134,16 @@ services:
       NODE_ENV: development
     depends_on: *db-ready
     restart: unless-stopped
+    # 计划 003 KTD13：SIGTERM 后对账器最多等 10 秒、队列等进行中的 job（开通调用 5 秒超时），留足余量再强制结束
+    stop_grace_period: 30s
+    # 计划 003 KTD12：心跳写 Redis 成功后刷新 /tmp/res-worker-heartbeat，文件 30 秒内被更新过才算健康；
+    # 心跳停止后 30–40 秒转为 unhealthy。不健康只用于可见性，compose 不会因此重启容器
+    healthcheck:
+      test: ['CMD', 'node', '-e', "const s=require('node:fs').statSync('/tmp/res-worker-heartbeat',{throwIfNoEntry:false});process.exit(s&&Date.now()-s.mtimeMs<30000?0:1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
+      start_period: 60s
 
   # 前端 vite dev server：/api 代理到 api 服务（见 frontend/.env.development.local）
   web:

@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm'
+
 import { Logger } from '@nestjs/common'
 
 import { errorClassOf, formatResLog, ResLog, ResLogFields } from './res-log'
@@ -54,6 +56,9 @@ describe('结构化日志（计划 003 KTD10）', () => {
     expect(errorClassOf(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:6379'), { code: 'ECONNREFUSED' }))).toBe('Error:ECONNREFUSED')
     expect(errorClassOf(new TypeError('boom'))).toBe('TypeError')
     expect(errorClassOf('just a string')).toBe('string')
+    // 别的执行上下文抛出的错误（例如 Node 内置模块在 Jest 沙箱里抛出的）同样能识别
+    expect(errorClassOf(runInNewContext('Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" })'))).toBe('Error:ENOENT')
+    expect(errorClassOf(null)).toBe('object')
   })
 
   describe('经 Nest Logger 输出的 ResLog', () => {
