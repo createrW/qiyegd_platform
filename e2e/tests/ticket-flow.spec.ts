@@ -52,9 +52,13 @@ test.beforeAll(async () => {
     Api.login('b_emp1'),
   ])
   await setMockMode(admin, 'success')
+  // 上一轮运行如果在暂停开通队列之后被中断，暂停状态会留在 Redis 里，让所有等待“已开通”的用例超时。
+  // 每轮开始与结束都恢复一次（幂等）
+  await resumeProvisionQueue()
 })
 
 test.afterAll(async () => {
+  await resumeProvisionQueue()
   await setMockMode(admin, 'success')
   closeRedis()
 })
@@ -96,12 +100,13 @@ test('AE13：员工表单提交 → 主管在审批队列同意 → 详情页自
 
 test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和接口一致；终态后刷新仍一致', async ({ browser }) => {
   const page = await signedIn(browser, 'a_emp1')
-  // timeout 模式：第 1 次尝试 5 秒超时，退避 3 秒后第 2 次以同一幂等键拿到实例，开通过程约 8 秒
-  await setMockMode(admin, 'timeout')
-  // 各引擎在 vite dev 下刷新页面的耗时差别很大（Firefox、WebKit 可超过 8 秒），靠时序赶不上“开通中”的窗口。
-  // 因此审批前先全局暂停开通队列：任务停在暂停列表，工单稳定保持开通中；刷新比对完成后再恢复队列
-  await pauseProvisionQueue()
+  // 切换模式与暂停队列都放在 try 里：哪一步失败，finally 都会把模式与队列复位
   try {
+    // timeout 模式：第 1 次尝试 5 秒超时，退避 3 秒后第 2 次以同一幂等键拿到实例，开通过程约 8 秒
+    await setMockMode(admin, 'timeout')
+    // 各引擎在 vite dev 下刷新页面的耗时差别很大（Firefox、WebKit 可超过 8 秒），靠时序赶不上“开通中”的窗口。
+    // 因此审批前先全局暂停开通队列：任务停在暂停列表，工单稳定保持开通中；刷新比对完成后再恢复队列
+    await pauseProvisionQueue()
     const ticket = await submitTicket(aEmp1, `E2E 刷新一致性 ${Date.now()}`, aMgr)
     await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
     await expect(page.getByTestId('ticket-status')).toHaveText('开通中')

@@ -30,6 +30,7 @@ import { PROVISION_JOB, PROVISION_JOB_KEEP } from '~/modules/resource-ticket/res
 
 import { ApiClient, closeApiClients, sleep, ticketBody } from '../support/api-client'
 import { openProvisionQueue, openStackDb, setMockMode } from '../support/mock-mode'
+import { assert, phaseLogger, resetStack, runPhases, waitForWorker } from '../support/phase-helpers'
 
 type Mode = 'control' | 'kill' | 'void'
 type ProvisionQueue = ReturnType<typeof openProvisionQueue>
@@ -81,18 +82,7 @@ interface Pair {
   approver: ApiClient
 }
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition)
-    throw new Error(`断言失败：${message}`)
-}
-
-function log(message: string): void {
-  console.log(`[multi-worker] ${message}`)
-}
-
-function obs(message: string): void {
-  console.log(`[multi-worker][obs] ${message}（单次观测）`)
-}
+const { log, obs } = phaseLogger('multi-worker')
 
 async function loadState(): Promise<State> {
   return JSON.parse(await readFile(STATE_PATH, 'utf8')) as State
@@ -112,16 +102,9 @@ async function count(db: mysql.Connection, sql: string, params: unknown[]): Prom
 }
 
 async function assertWorkerCount(expected: number, timeoutMs = 45_000): Promise<void> {
-  const employee = await ApiClient.login('a_emp1')
-  const startedAt = Date.now()
-  let worker: any = null
-  while (Date.now() - startedAt < timeoutMs) {
-    worker = (await employee.get('/res/tickets/meta')).data?.worker
-    if (worker?.online && worker.workers === expected)
-      break
-    await sleep(1000)
-  }
-  assert(worker?.online && worker.workers === expected, `在线执行器应为 ${expected} 个，实际 ${JSON.stringify(worker)}`)
+  const reached = (worker: any) => Boolean(worker?.online) && worker.workers === expected
+  const worker = await waitForWorker(await ApiClient.login('a_emp1'), reached, timeoutMs)
+  assert(reached(worker), `在线执行器应为 ${expected} 个，实际 ${JSON.stringify(worker)}`)
   log(`/meta 报告在线执行器 ${worker.workers} 个`)
 }
 
@@ -459,17 +442,6 @@ async function verify(mode: Mode, killedHost?: string): Promise<void> {
   log(`${mode === 'kill' ? 'kill 组' : '对照组'}通过：${ticketIds.length} 张工单各 1 台实例、1 条成功尝试`)
 }
 
-async function reset(): Promise<void> {
-  const queue = openProvisionQueue()
-  try {
-    await queue.resume()
-  }
-  finally {
-    await queue.close()
-  }
-  await setMockMode(await ApiClient.login('admin', 'a123456'), 'success')
-}
-
 async function main(): Promise<void> {
   const [phase, first, second] = process.argv.slice(2)
   switch (phase) {
@@ -482,19 +454,10 @@ async function main(): Promise<void> {
       assert(first === 'control' || first === 'kill' || first === 'void', `未知模式：${first ?? '（空）'}`)
       return verify(first, second)
     case 'reset':
-      return reset()
+      return resetStack()
     default:
       throw new Error(`未知阶段：${phase ?? '（空）'}`)
   }
 }
 
-main()
-  .then(async () => {
-    await closeApiClients()
-    process.exit(0)
-  })
-  .catch(async (error) => {
-    console.error(`[multi-worker] ${(error as Error).message}`)
-    await closeApiClients()
-    process.exit(1)
-  })
+runPhases('multi-worker', main)

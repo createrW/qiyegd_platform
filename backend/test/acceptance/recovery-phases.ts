@@ -9,17 +9,11 @@
  *   verify-lost <ticketId>         等待开通完成，断言出现系统补投事件、实例为 1
  *   reset-mode                     模拟云模式复位为 success
  */
-import { ApiClient, closeApiClients, sleep, ticketBody, waitForTicket } from '../support/api-client'
+import { ApiClient, ticketBody, waitForTicket } from '../support/api-client'
 import { mockCounts, openProvisionQueue, openStackDb, setMockMode } from '../support/mock-mode'
+import { assert, phaseLogger, runPhases, waitForWorker } from '../support/phase-helpers'
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition)
-    throw new Error(`断言失败：${message}`)
-}
-
-function log(message: string): void {
-  console.log(`[recovery] ${message}`)
-}
+const { log } = phaseLogger('recovery')
 
 async function clients() {
   const [employee, manager, admin] = await Promise.all([
@@ -43,15 +37,9 @@ async function prepareCrash(): Promise<void> {
 
 async function assertWorker(expected: string, timeoutMs: number): Promise<void> {
   const { employee } = await clients()
-  const startedAt = Date.now()
-  let worker: any = null
-  while (Date.now() - startedAt < timeoutMs) {
-    worker = (await employee.get('/res/tickets/meta')).data.worker
-    if (worker.online === (expected === 'online'))
-      break
-    await sleep(1000)
-  }
-  assert(worker && worker.online === (expected === 'online'), `执行器应为 ${expected}，实际 ${JSON.stringify(worker)}`)
+  const reached = (worker: any) => Boolean(worker) && worker.online === (expected === 'online')
+  const worker = await waitForWorker(employee, reached, timeoutMs)
+  assert(reached(worker), `执行器应为 ${expected}，实际 ${JSON.stringify(worker)}`)
   log(`/meta 报告执行器${worker.online ? '在线' : '离线'}（在线数 ${worker.workers}，最近心跳 ${worker.lastSeenAt}）`)
 }
 
@@ -152,12 +140,4 @@ async function main(): Promise<void> {
   }
 }
 
-main()
-  .then(async () => {
-    await closeApiClients()
-  })
-  .catch(async (error) => {
-    console.error(`[recovery] ${(error as Error).message}`)
-    await closeApiClients()
-    process.exit(1)
-  })
+runPhases('recovery', main)

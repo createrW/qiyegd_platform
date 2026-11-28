@@ -102,7 +102,6 @@ describe('开通执行服务（U9）', () => {
 
   const outcomes = (ticketId: number) => mockOutcomes(conn, `ticket-${ticketId}`)
 
-  /** 与模块内执行服务共享数据库与事件服务、但使用不同 provider 或 worker 标识的执行服务 */
   /** next_retry_at 距数据库当前时间还有多少毫秒 */
   async function retryRemainingInDb(executionId: number): Promise<number> {
     const [rows] = await conn.query<mysql.RowDataPacket[]>(
@@ -130,6 +129,7 @@ describe('开通执行服务（U9）', () => {
     return rows.map(row => row.detail)
   }
 
+  /** 与模块内执行服务共享数据库与事件服务、但使用不同 provider 或 worker 标识的执行服务 */
   function executorWith(provider: CloudProvider, workerId: string): ProvisionExecutorService {
     return new ProvisionExecutorService(em, events, provider, cfg, workerId)
   }

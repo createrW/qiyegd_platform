@@ -17,8 +17,9 @@ import type mysql from 'mysql2/promise'
 
 import { readFile, rm, writeFile } from 'node:fs/promises'
 
-import { ApiClient, closeApiClients, sleep, ticketBody, waitForTicket } from '../support/api-client'
+import { ApiClient, sleep, ticketBody, waitForTicket } from '../support/api-client'
 import { mockCounts, openProvisionQueue, openStackDb, setMockMode } from '../support/mock-mode'
+import { assert, phaseLogger, resetStack, runPhases, waitForWorker } from '../support/phase-helpers'
 
 type FaultMode = 'stop' | 'pause' | 'acl'
 type Role = 'employee' | 'manager' | 'admin'
@@ -44,18 +45,7 @@ interface Timed<T> {
   error?: string
 }
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition)
-    throw new Error(`断言失败：${message}`)
-}
-
-function log(message: string): void {
-  console.log(`[redis-fault] ${message}`)
-}
-
-function obs(message: string): void {
-  console.log(`[redis-fault][obs] ${message}（单次观测）`)
-}
+const { log, obs } = phaseLogger('redis-fault')
 
 function parseMode(value: string | undefined): FaultMode {
   assert(value === 'stop' || value === 'pause' || value === 'acl', `未知故障模式：${value ?? '（空）'}`)
@@ -104,15 +94,7 @@ function eventTypes(detail: any): string[] {
 }
 
 async function assertOnline(timeoutMs: number): Promise<void> {
-  const employee = await ApiClient.login('a_emp1')
-  const startedAt = Date.now()
-  let worker: any = null
-  while (Date.now() - startedAt < timeoutMs) {
-    worker = (await employee.get('/res/tickets/meta')).data?.worker
-    if (worker?.online)
-      break
-    await sleep(1000)
-  }
+  const worker = await waitForWorker(await ApiClient.login('a_emp1'), current => Boolean(current?.online), timeoutMs)
   assert(worker?.online, `执行器应在线，实际 ${JSON.stringify(worker)}`)
   log(`/meta 报告执行器在线（在线数 ${worker.workers}）`)
 }
@@ -291,14 +273,7 @@ async function verify(mode: FaultMode): Promise<void> {
 }
 
 async function reset(): Promise<void> {
-  await setMockMode(await ApiClient.login('admin', 'a123456'), 'success')
-  const queue = openProvisionQueue()
-  try {
-    await queue.resume()
-  }
-  finally {
-    await queue.close()
-  }
+  await resetStack()
   log('模拟云模式已复位为 success，开通队列未处于暂停')
 }
 
@@ -322,13 +297,4 @@ async function main(): Promise<void> {
   }
 }
 
-main()
-  .then(async () => {
-    await closeApiClients()
-    process.exit(0)
-  })
-  .catch(async (error) => {
-    console.error(`[redis-fault] ${(error as Error).message}`)
-    await closeApiClients()
-    process.exit(1)
-  })
+runPhases('redis-fault', main)

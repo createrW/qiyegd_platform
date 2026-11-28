@@ -9,7 +9,7 @@ scope="${1:-}"
 case "$scope" in
   backend)
     baseline="$base/u1-be-lint-baseline.txt"
-    current="$(scripts/devenv.sh exec "cd /workspace/backend && (pnpm exec eslint . -f json -o /tmp/be-lint-now.json || true) && node -e 'for (const x of require(\"/tmp/be-lint-now.json\")) if (x.errorCount || x.warningCount) console.log(x.filePath.replace(\"/workspace/backend/\", \"\"), \"e=\" + x.errorCount, \"w=\" + x.warningCount)'")"
+    current="$(scripts/devenv.sh exec "cd /workspace/backend && rm -f /tmp/be-lint-now.json && (pnpm exec eslint . -f json -o /tmp/be-lint-now.json || true) && node -e 'for (const x of require(\"/tmp/be-lint-now.json\")) if (x.errorCount || x.warningCount) console.log(x.filePath.replace(\"/workspace/backend/\", \"\"), \"e=\" + x.errorCount, \"w=\" + x.warningCount)'")"
     ;;
   frontend)
     baseline="$base/u1-fe-lint-baseline.txt"
@@ -25,6 +25,11 @@ trap 'rm -rf "$work"' EXIT
 printf '%s\n' "$current" | sed '/^$/d' | sort > "$work/now.txt"
 grep -vE '^(#|TOTAL)' "$baseline" | awk '{print $1}' | sort > "$work/base-files.txt"
 awk '{print $1}' "$work/now.txt" | sort > "$work/now-files.txt"
+# U1 基线不是空的。当前一条问题记录都没有，只能说明 lint 没有真正运行或输出格式变了，不能据此判定通过
+if [ ! -s "$work/now-files.txt" ]; then
+  echo "${scope} 全量 lint 没有产生任何问题记录，而 U1 基线有 $(wc -l < "$work/base-files.txt" | tr -d ' ') 个文件：lint 可能没有运行，判定失败" >&2
+  exit 1
+fi
 added="$(comm -23 "$work/now-files.txt" "$work/base-files.txt")"
 echo "${scope} 全量 lint：当前有问题的文件 $(wc -l < "$work/now-files.txt" | tr -d ' ') 个，U1 基线 $(wc -l < "$work/base-files.txt" | tr -d ' ') 个"
 echo "错误与警告合计：$(awk '{ sub("e=", "", $2); sub("w=", "", $3); e += $2; w += $3 } END { printf "%d 个错误，%d 个警告", e, w }' "$work/now.txt")"
