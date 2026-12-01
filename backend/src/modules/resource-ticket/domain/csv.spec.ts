@@ -30,4 +30,18 @@ describe('生成 CSV', () => {
     expect(csv.startsWith(CSV_BOM)).toBe(true)
     expect(csv).toBe(`${CSV_BOM}"工单号","用途"\r\n"1","联调,环境"\r\n"2","'=1+1"\r\n`)
   })
+
+  it('前导空白或控制符后跟公式触发字符同样前置单引号，普通前导空白文本不被误伤', () => {
+    expect(escapeCsvCell(' =1+1')).toBe('"\' =1+1"')
+    expect(escapeCsvCell('   +CMD()')).toBe('"\'   +CMD()"')
+    expect(escapeCsvCell('\n=1+1')).toBe('"\'\n=1+1"')
+    expect(escapeCsvCell('\v@SUM(1)')).toBe('"\'\v@SUM(1)"')
+    expect(escapeCsvCell('\f-1+1')).toBe('"\'\f-1+1"')
+    expect(escapeCsvCell('\u0000=1+1')).toBe('"\'\u0000=1+1"')
+    expect(escapeCsvCell('\u00A0=1+1')).toBe('"\'\u00A0=1+1"')
+    expect(escapeCsvCell(' \r\n\tcmd')).toBe('"\' \r\n\tcmd"')
+
+    expect(escapeCsvCell('  普通文本')).toBe('"  普通文本"')
+    expect(escapeCsvCell('\n普通文本')).toBe('"\n普通文本"')
+  })
 })
