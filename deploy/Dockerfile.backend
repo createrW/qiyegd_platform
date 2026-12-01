@@ -1,0 +1,53 @@
+# 生产后端多阶段镜像（同时承载 api、worker 与一次性 migrate 命令）
+# 构建上下文：./backend（沿用 backend/.dockerignore 排除 node_modules、dist、test、.env*）
+
+ARG NODE_IMAGE=node:22.22.2-bookworm-slim
+
+FROM ${NODE_IMAGE} AS base
+ARG PNPM_VERSION=10.34.9
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+ENV npm_config_registry=${NPM_REGISTRY} \
+    TZ=Asia/Shanghai
+
+RUN npm install -g pnpm@${PNPM_VERSION} \
+  && npm cache clean --force
+
+WORKDIR /app
+
+FROM base AS prod-deps
+COPY package.json pnpm-lock.yaml .npmrc ./
+# 跳过 postinstall（gen-env-types 依赖 devDependencies 中的 tsx，运行时无需生成 types/env.d.ts）
+RUN pnpm install --prod --frozen-lockfile --ignore-scripts
+
+FROM base AS builder
+COPY package.json pnpm-lock.yaml .npmrc ./
+RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY nest-cli.json tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN pnpm build
+
+FROM ${NODE_IMAGE} AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends tini ca-certificates tzdata \
+  && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
+  && echo 'Asia/Shanghai' > /etc/timezone \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+ENV NODE_ENV=production \
+    TZ=Asia/Shanghai \
+    TMPDIR=/tmp
+
+# 提前创建日志与静态资源目录并归属 node 用户；严禁复制 src/、test/、.env*
+RUN mkdir -p /app/logs /app/public \
+  && chown -R node:node /app
+
+COPY --chown=node:node --from=prod-deps /app/package.json ./package.json
+COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
+COPY --chown=node:node --from=builder /app/dist ./dist
+
+USER node
+EXPOSE 7001
+
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "dist/main.js"]

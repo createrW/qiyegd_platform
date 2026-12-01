@@ -1,0 +1,218 @@
+# 企业资源申请与工单中台 —— 生产部署编排（隔离于开发栈 qiyegd）
+#
+# 推荐通过 scripts/deploy.sh --project <name> --env <demo|prod> --env-file <path> 调用。
+# 手动校验语法：
+#   DOCKER_CONTEXT=colima-qiyegd docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.example config -q
+
+name: ${QY_PROD_PROJECT:-qiyegd-prod}
+
+x-backend-build: &backend-build
+  build:
+    context: ../backend
+    dockerfile: ../deploy/Dockerfile.backend
+  image: ${QY_PROD_BACKEND_IMAGE:-qiyegd/backend:prod}
+
+x-backend-env: &backend-env
+  TZ: Asia/Shanghai
+  TMPDIR: /tmp
+  NODE_ENV: production
+  APP_NAME: ${APP_NAME:-企业资源申请与工单中台}
+  APP_PORT: '7001'
+  APP_BASE_URL: ${APP_BASE_URL:-http://127.0.0.1:18080}
+  GLOBAL_PREFIX: ${GLOBAL_PREFIX:-api}
+  LOGGER_LEVEL: ${LOGGER_LEVEL:-info}
+  LOGGER_MAX_FILES: ${LOGGER_MAX_FILES:-14}
+  MULTI_DEVICE_LOGIN: ${MULTI_DEVICE_LOGIN:-true}
+
+  # 安全与演示开关（生产强制关闭演示模式与 Swagger）
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+  JWT_EXPIRE: ${JWT_EXPIRE:-86400}
+  REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET:?REFRESH_TOKEN_SECRET must be set}
+  REFRESH_TOKEN_EXPIRE: ${REFRESH_TOKEN_EXPIRE:-2592000}
+  SWAGGER_ENABLE: ${SWAGGER_ENABLE:-false}
+  SWAGGER_PATH: ${SWAGGER_PATH:-api-docs}
+  SWAGGER_VERSION: ${SWAGGER_VERSION:-1.0}
+  SWAGGER_SERVER_URL: ${SWAGGER_SERVER_URL:-http://127.0.0.1:18080}
+  DEMO_MODE: ${DEMO_MODE:-false}
+  IS_DEMO: ${IS_DEMO:-false}
+  THROTTLE_LIMIT: ${THROTTLE_LIMIT:-60}
+  THROTTLE_TTL_MS: ${THROTTLE_TTL_MS:-60000}
+
+  # MySQL / Redis（内部网络互通，不挂载宿主机源码）
+  DB_HOST: mysql
+  DB_PORT: '3306'
+  DB_USERNAME: ${DB_USERNAME:-root}
+  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+  DB_DATABASE: ${DB_DATABASE:-qiyegd}
+  DB_SYNCHRONIZE: 'false'
+  DB_LOGGING: ${DB_LOGGING:-["error"]}
+
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+  REDIS_DB: ${REDIS_DB:-0}
+
+  # 资源工单与外部 CloudProvider 配置（生产强制禁用模拟云，默认使用 http 驱动）
+  MOCK_CLOUD_ENABLED: ${MOCK_CLOUD_ENABLED:-false}
+  MOCK_CLOUD_TOKEN: ${MOCK_CLOUD_TOKEN:-}
+  MOCK_CLOUD_BASE_URL: ${MOCK_CLOUD_BASE_URL:-http://api:7001}
+  MOCK_CLOUD_TIMEOUT_DELAY_MS: ${MOCK_CLOUD_TIMEOUT_DELAY_MS:-6500}
+
+  RES_PROVIDER_DRIVER: ${RES_PROVIDER_DRIVER:-http}
+  RES_PROVIDER_BASE_URL: ${RES_PROVIDER_BASE_URL:-}
+  RES_PROVIDER_TOKEN: ${RES_PROVIDER_TOKEN:-}
+  RES_PROVIDER_TOKEN_ENC: ${RES_PROVIDER_TOKEN_ENC:-}
+  RES_PROVIDER_ALLOW_HTTP: ${RES_PROVIDER_ALLOW_HTTP:-false}
+  RES_PROVIDER_ALLOW_PRIVATE_CIDRS: ${RES_PROVIDER_ALLOW_PRIVATE_CIDRS:-}
+  RES_MASTER_KEYS: ${RES_MASTER_KEYS:-}
+  RES_MASTER_KEY_ACTIVE: ${RES_MASTER_KEY_ACTIVE:-}
+
+  RES_TICKET_MAX_ROUNDS: ${RES_TICKET_MAX_ROUNDS:-3}
+  RES_PROVISION_ATTEMPTS: ${RES_PROVISION_ATTEMPTS:-3}
+  RES_PROVISION_BACKOFF_MS: ${RES_PROVISION_BACKOFF_MS:-3000}
+  RES_PROVIDER_TIMEOUT_MS: ${RES_PROVIDER_TIMEOUT_MS:-5000}
+  RES_PROVISION_LEASE_MS: ${RES_PROVISION_LEASE_MS:-7000}
+  RES_REDIS_OP_TIMEOUT_MS: ${RES_REDIS_OP_TIMEOUT_MS:-3000}
+  RES_QUEUE_PREFIX: ${RES_QUEUE_PREFIX:-res:provision}
+  RES_QUEUE_LOCK_MS: ${RES_QUEUE_LOCK_MS:-15000}
+  RES_QUEUE_STALLED_INTERVAL_MS: ${RES_QUEUE_STALLED_INTERVAL_MS:-5000}
+  RES_RECONCILE_INTERVAL_MS: ${RES_RECONCILE_INTERVAL_MS:-15000}
+  RES_RECONCILE_MIN_AGE_MS: ${RES_RECONCILE_MIN_AGE_MS:-20000}
+  RES_RECONCILE_FAILURE_LIMIT: ${RES_RECONCILE_FAILURE_LIMIT:-5}
+  RES_REQUEUE_LIMIT: ${RES_REQUEUE_LIMIT:-5}
+  RES_EXPIRY_WARNING_DAYS: ${RES_EXPIRY_WARNING_DAYS:-3}
+  RES_EXPORT_MAX_ROWS: ${RES_EXPORT_MAX_ROWS:-5000}
+  RES_WORKER_HEARTBEAT_FILE: /tmp/res-worker-heartbeat
+  RES_WORKER_STARTUP_TIMEOUT_MS: ${RES_WORKER_STARTUP_TIMEOUT_MS:-60000}
+  RES_WORKER_CONCURRENCY: ${RES_WORKER_CONCURRENCY:-2}
+  RES_MAX_PENDING_PER_USER: ${RES_MAX_PENDING_PER_USER:-50}
+  RES_MAX_CONFIG_ERROR_CREDITS: ${RES_MAX_CONFIG_ERROR_CREDITS:-3}
+
+x-db-ready: &db-ready
+  mysql:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    command:
+      - mysqld
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      MYSQL_DATABASE: ${DB_DATABASE:-qiyegd}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4.12-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # 一次性数据库迁移任务（配合 scripts/deploy.sh migrate / rollback 使用，默认不常驻）
+  migrate:
+    <<: *backend-build
+    profiles: ['migrate']
+    init: true
+    restart: 'no'
+    command:
+      - sh
+      - -c
+      - npm_lifecycle_event=typeorm ./node_modules/.bin/typeorm -d ./dist/config/database.config.js migration:run
+    environment:
+      <<: *backend-env
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  api:
+    <<: *backend-build
+    init: true
+    command: ['node', 'dist/main.js']
+    environment:
+      <<: *backend-env
+    ports:
+      - '127.0.0.1:${QY_PROD_API_PORT:-18001}:7001'
+    volumes:
+      - api_logs:/app/logs
+    depends_on: *db-ready
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'node', '-e', "require('node:http').get('http://127.0.0.1:7001/api/readyz',{timeout:2800},r=>process.exit(r.statusCode===200?0:1)).on('timeout',function(){this.destroy()}).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 45s
+
+  worker:
+    <<: *backend-build
+    init: true
+    command: ['node', 'dist/worker.js']
+    environment:
+      <<: *backend-env
+    volumes:
+      - worker_logs:/app/logs
+    depends_on: *db-ready
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'node', '-e', "const s=require('node:fs').statSync('/tmp/res-worker-heartbeat',{throwIfNoEntry:false});process.exit(s&&Date.now()-s.mtimeMs<30000?0:1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
+      start_period: 60s
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        VITE_BASE_API_URL: /api
+        VITE_BASE_URL: /
+        VITE_DROP_CONSOLE: 'true'
+        VITE_MOCK_IN_PROD: 'false'
+    image: ${QY_PROD_WEB_IMAGE:-qiyegd/web:prod}
+    ports:
+      - '127.0.0.1:${QY_PROD_WEB_PORT:-18080}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+    stop_grace_period: 15s
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1/api/healthz >/dev/null 2>&1 || exit 1']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  mysql_data:
+  redis_data:
+  api_logs:
+  worker_logs:

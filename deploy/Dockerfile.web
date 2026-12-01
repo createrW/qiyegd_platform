@@ -1,0 +1,47 @@
+# 生产前端多阶段镜像（Vite 构建 + Nginx 1.27 静态托管与同源反代）
+# 构建上下文：仓库根目录 .（需读取 frontend/ 与 deploy/nginx.conf）
+
+ARG NODE_IMAGE=node:22.22.2-bookworm-slim
+ARG NGINX_IMAGE=nginx:1.27-alpine
+
+FROM ${NODE_IMAGE} AS builder
+ARG PNPM_VERSION=10.34.9
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+ENV npm_config_registry=${NPM_REGISTRY} \
+    HUSKY=0 \
+    TZ=Asia/Shanghai
+
+RUN npm install -g pnpm@${PNPM_VERSION} \
+  && npm cache clean --force
+
+WORKDIR /app
+
+# 仅复制构建所需清单与工作区插件，避免把宿主机缓存或无用目录带入构建层
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml frontend/.npmrc frontend/.nvmrc ./
+COPY frontend/packages ./packages
+RUN pnpm install --frozen-lockfile
+
+COPY frontend/index.html frontend/tsconfig.json frontend/tsconfig.node.json frontend/unocss.config.ts frontend/vite.config.ts frontend/.browserslistrc frontend/.env ./
+COPY frontend/src ./src
+COPY frontend/public ./public
+COPY frontend/types ./types
+
+# 显式覆盖生产环境变量，绝不继承上游 frontend/.env.production 的公网 demo 源站与子路径
+ARG VITE_BASE_API_URL=/api
+ARG VITE_BASE_URL=/
+ARG VITE_DROP_CONSOLE=true
+ARG VITE_MOCK_IN_PROD=false
+ENV VITE_BASE_API_URL=${VITE_BASE_API_URL} \
+    VITE_BASE_URL=${VITE_BASE_URL} \
+    VITE_DROP_CONSOLE=${VITE_DROP_CONSOLE} \
+    VITE_MOCK_IN_PROD=${VITE_MOCK_IN_PROD}
+
+RUN NODE_OPTIONS="--max-old-space-size=1536" pnpm build
+
+FROM ${NGINX_IMAGE} AS runtime
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
