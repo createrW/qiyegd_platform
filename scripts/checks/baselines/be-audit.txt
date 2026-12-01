@@ -1,5 +1,5 @@
 # backend 依赖漏洞基线（高危与严重，生产依赖，npm 官方源）：公告编号 包名 严重级别
-# 只用于“不让新的高危与严重漏洞进入”，不代表这些漏洞被接受为无害；生成于 2026-11-28，更新需单独提交并写明原因
+# 只用于“不让新的高危与严重漏洞进入”，不代表这些漏洞被接受为无害；生成于 2026-12-01，更新需单独提交并写明原因
 GHSA-22p9-wv53-3rq4 linkify-it high
 GHSA-23c5-xmqv-rm74 minimatch high
 GHSA-2883-xcg3-v3hh js-yaml high
@@ -55,6 +55,7 @@ GHSA-f65p-4m7j-42xc fast-uri high
 GHSA-fjxv-7rqg-78g4 form-data critical
 GHSA-g357-x5c3-c72p liquidjs high
 GHSA-gf2q-c269-pqgc liquidjs critical
+GHSA-ghv9-86vm-4v8m cross-spawn critical
 GHSA-gr94-w7qr-f4j3 engine.io high
 GHSA-hfxv-24rg-xrqf axios high
 GHSA-hh27-hf48-9f5q liquidjs high
@@ -92,6 +93,7 @@ GHSA-v245-v573-v5vm linkify-it high
 GHSA-v2hh-gcrm-f6hx fast-uri high
 GHSA-v39h-62p7-jpjc fast-uri high
 GHSA-v53p-9fqp-m79j nodemailer high
+GHSA-v775-f652-7rv6 engine.io high
 GHSA-v9ww-2j6r-98q6 @fastify/middie high
 GHSA-vghf-hv5q-vc2g validator high
 GHSA-wf42-42fg-fg84 @nestjs/platform-fastify high

@@ -24,7 +24,8 @@ if [ -n "${AUDIT_JSON:-}" ]; then
   cp "$AUDIT_JSON" "$work/audit.json"
 else
   # 发现漏洞时 pnpm audit 以非零退出，这里只要它写出完整的 JSON；网络失败等情况下 JSON 无法解析或带 error，下面判定失败
-  (cd "$root/$scope" && pnpm audit --prod --registry=https://registry.npmjs.org/ --json > "$work/audit.json") || true
+  # 禁用自动切回旧版 pnpm@9.1.0（其在最新 npm advisory 树下会 OOM），统一使用镜像/CI 预装的 pnpm 10 执行只读审计
+  (cd "$root/$scope" && NPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false pnpm audit --prod --registry=https://registry.npmjs.org/ --json > "$work/audit.json") || true
 fi
 
 # 每行：公告编号 包名 严重级别（同一公告与包只保留一行）
