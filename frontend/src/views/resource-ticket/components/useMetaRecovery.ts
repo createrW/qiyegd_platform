@@ -1,4 +1,4 @@
-import { nextTick, ref, type Ref } from 'vue';
+import { getCurrentInstance, getCurrentScope, nextTick, onBeforeUnmount, onScopeDispose, ref, type Ref } from 'vue';
 
 /** 返回当前可用的元素；不存在时返回空值 */
 export type ElementResolver = () => HTMLElement | null | undefined;
@@ -42,20 +42,33 @@ export function useMetaRecovery(options: MetaRecoveryOptions) {
   const retrying = ref(false);
   /** aria-live 播报区的文案 */
   const announcement = ref('');
+  let disposed = false;
+
+  if (getCurrentInstance()) {
+    onBeforeUnmount(() => {
+      disposed = true;
+    });
+  } else if (getCurrentScope()) {
+    onScopeDispose(() => {
+      disposed = true;
+    });
+  }
 
   async function retry(): Promise<void> {
-    if (retrying.value) return;
+    if (disposed || retrying.value) return;
     retrying.value = true;
     announcement.value = META_RECOVERY_MESSAGES.loading;
     let succeeded = false;
     try {
       succeeded = await options.loadMeta();
     } finally {
-      retrying.value = false;
+      if (!disposed) retrying.value = false;
     }
+    if (disposed) return;
     announcement.value = succeeded ? META_RECOVERY_MESSAGES.success : META_RECOVERY_MESSAGES.failure;
     // 等入口卸载、内容区渲染完成后再移焦
     await nextTick();
+    if (disposed) return;
     focusFirst(succeeded ? options.successTargets : [options.retryEntry]);
   }
 

@@ -25,6 +25,8 @@
   const worker = ref<WorkerStatus | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
   let inFlight = false;
+  let disposed = false;
+  let controller: AbortController | null = null;
 
   const badge = computed(() => workerBadgeOf(worker.value));
   const showProvisioningHint = computed(
@@ -42,17 +44,22 @@
 
   /** 独立于工单轮询，每 5 秒刷新一次执行器状态；上一次请求未结束时跳过，内容不变时不更新 */
   const refresh = async () => {
-    if (inFlight) return;
+    if (disposed || inFlight) return;
     inFlight = true;
+    controller?.abort();
+    const currentController = new AbortController();
+    controller = currentController;
     try {
-      const meta = await ticketMeta();
+      const meta = await ticketMeta({ signal: currentController.signal });
+      if (disposed || currentController.signal.aborted) return;
       if (sameStatus(worker.value, meta.worker)) return;
       worker.value = meta.worker;
       emit('update', meta.worker);
     } catch {
       // 请求封装已提示错误；保留上一次状态
     } finally {
-      inFlight = false;
+      if (controller === currentController) controller = null;
+      if (!disposed) inFlight = false;
     }
   };
 
@@ -62,6 +69,10 @@
   });
 
   onBeforeUnmount(() => {
+    disposed = true;
     if (timer) clearInterval(timer);
+    timer = undefined;
+    controller?.abort();
+    controller = null;
   });
 </script>

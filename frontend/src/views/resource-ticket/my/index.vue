@@ -41,6 +41,7 @@
   import { computed, ref } from 'vue';
   import MetaLiveRegion from '../components/MetaLiveRegion.vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useLatestListRequest } from '../components/useLatestListRequest';
   import { useMetaRecovery, within } from '../components/useMetaRecovery';
   import { useTicketActions } from '../components/useTicketActions';
   import { useTicketMeta } from '../components/useTicketMeta';
@@ -74,7 +75,11 @@
     return meta.value && !meta.value.canSubmit && reason?.code === 2008 ? reason.message : '';
   });
 
-  const loadTableData = (params: LoadDataParams) => ticketMine(params);
+  const { load: loadMine } = useLatestListRequest({
+    fetcher: (params: LoadDataParams, options) => ticketMine(params, options),
+  });
+
+  const loadTableData = (params: LoadDataParams) => loadMine(params);
 
   const columns: TicketColumn[] = [
     ...ticketColumns({ onOpenDetail: actions.openDetail, expiryWarningDays: () => meta.value?.expiryWarningDays }),

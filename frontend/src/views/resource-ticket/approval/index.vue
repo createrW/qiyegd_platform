@@ -33,6 +33,7 @@
   import { waitingDurationText } from '../components/constants';
   import MetaLiveRegion from '../components/MetaLiveRegion.vue';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useLatestListRequest } from '../components/useLatestListRequest';
   import { useMetaRecovery, within } from '../components/useMetaRecovery';
   import { useTicketActions } from '../components/useTicketActions';
   import { useTicketMeta } from '../components/useTicketMeta';
@@ -60,7 +61,11 @@
   // DynamicTable 只在挂载时读取一次 locale，之后的变化要经表格实例的 setProps 传入，否则空态文案停在初始值
   watch(emptyText, (text) => dynamicTableInstance?.setProps({ locale: { emptyText: text } }), { flush: 'post' });
 
-  const loadTableData = (params: LoadDataParams) => ticketApprovals(params);
+  const { load: loadApprovals } = useLatestListRequest({
+    fetcher: (params: LoadDataParams, options) => ticketApprovals(params, options),
+  });
+
+  const loadTableData = (params: LoadDataParams) => loadApprovals(params);
 
   const columns: TicketColumn[] = [
     ...ticketColumns({ onOpenDetail: actions.openDetail, showApplicant: true, statusFilter: false, showExpiry: false }),

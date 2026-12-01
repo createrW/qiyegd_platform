@@ -230,21 +230,34 @@
 
   /** 请求序号：手动刷新、操作后刷新与轮询可能并发，只采纳最后发起的那次请求，丢弃先发后到的旧响应 */
   let requestSeq = 0;
+  const inFlightControllers = new Set<AbortController>();
+
+  function abortInFlight() {
+    for (const ac of inFlightControllers) {
+      ac.abort();
+    }
+    inFlightControllers.clear();
+  }
 
   /** 读取详情并按状态安排下一次轮询（KTD13）；瞬时错误退避重试 3 次后暂停 */
   async function refresh() {
+    if (disposed) return;
     const seq = ++requestSeq;
+    const currentController = new AbortController();
+    inFlightControllers.add(currentController);
     const id = ticketId.value;
     if (id === null) {
+      inFlightControllers.delete(currentController);
       notFound.value = true;
-      loading.value = false;
+      if (!disposed) loading.value = false;
       return;
     }
     stopPolling();
     loading.value = true;
-    const isStale = () => disposed || seq !== requestSeq || id !== ticketId.value;
+    const isStale = () =>
+      disposed || seq !== requestSeq || currentController.signal.aborted || id !== ticketId.value;
     try {
-      const data = await ticketDetail(id);
+      const data = await ticketDetail(id, { signal: currentController.signal });
       if (isStale()) return;
       detail.value = data;
       failures.value = 0;
@@ -260,7 +273,8 @@
       if (failures.value >= POLL_ERROR_RETRY_LIMIT) pollPaused.value = true;
       else schedule(pollBackoffMs(failures.value));
     } finally {
-      if (seq === requestSeq) loading.value = false;
+      inFlightControllers.delete(currentController);
+      if (!disposed && seq === requestSeq) loading.value = false;
     }
   }
 
@@ -278,6 +292,7 @@
   watch(
     ticketId,
     () => {
+      abortInFlight();
       detail.value = undefined;
       notFound.value = false;
       manualRefresh();
@@ -288,5 +303,6 @@
   onBeforeUnmount(() => {
     disposed = true;
     stopPolling();
+    abortInFlight();
   });
 </script>

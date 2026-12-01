@@ -1,4 +1,4 @@
-import { onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { TicketMeta } from '@/api/resource-ticket/types';
 import { ticketMeta } from '@/api/resource-ticket';
 
@@ -10,24 +10,39 @@ export function useTicketMeta() {
   const meta = ref<TicketMeta>();
   const metaError = ref(false);
   const metaLoading = ref(false);
+  let disposed = false;
+  let controller: AbortController | null = null;
 
-  /** 加载成功返回 true。加载进行中再次调用不会重复请求，立即返回 false（这次调用没有完成加载） */
+  /** 加载成功返回 true。加载进行中或组件已卸载时不会重复请求，立即返回 false */
   async function loadMeta(): Promise<boolean> {
-    if (metaLoading.value) return false;
+    if (disposed || metaLoading.value) return false;
     metaLoading.value = true;
     metaError.value = false;
+    controller?.abort();
+    const currentController = new AbortController();
+    controller = currentController;
     try {
-      meta.value = await ticketMeta();
+      const data = await ticketMeta({ signal: currentController.signal });
+      if (disposed || currentController.signal.aborted) return false;
+      meta.value = data;
       return true;
     } catch {
+      if (disposed || currentController.signal.aborted) return false;
       metaError.value = true;
       return false;
     } finally {
-      metaLoading.value = false;
+      if (controller === currentController) controller = null;
+      if (!disposed) metaLoading.value = false;
     }
   }
 
   onMounted(loadMeta);
+
+  onBeforeUnmount(() => {
+    disposed = true;
+    controller?.abort();
+    controller = null;
+  });
 
   return { meta, metaError, metaLoading, loadMeta };
 }

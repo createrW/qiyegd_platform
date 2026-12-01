@@ -63,6 +63,7 @@
   import WorkerStatusBadge from '../components/WorkerStatusBadge.vue';
   import { exportFailureMessage } from '../components/constants';
   import { ticketColumns, TICKET_SEARCH_FORM_PROPS, type TicketColumn } from '../components/ticket-columns';
+  import { useLatestListRequest } from '../components/useLatestListRequest';
   import { useTicketActions } from '../components/useTicketActions';
   import { useMetaRecovery, within } from '../components/useMetaRecovery';
   import { useTicketMeta } from '../components/useTicketMeta';
@@ -105,12 +106,20 @@
 
   const scopeTitle = computed(() => (meta.value ? SCOPE_TITLES[meta.value.scope] : '工单追踪'));
 
-  const loadTickets = (params: LoadDataParams) => {
-    lastFilters.value = pick(params, FILTER_KEYS) as TicketFilters;
-    return ticketTrack(params);
-  };
+  const { load: loadTrackTickets } = useLatestListRequest({
+    fetcher: (params: LoadDataParams, options) => ticketTrack(params, options),
+    onSuccess: (_, params) => {
+      lastFilters.value = pick(params, FILTER_KEYS) as TicketFilters;
+    },
+  });
 
-  const loadExportLogs = (params: LoadDataParams) => ticketExportLogs(params);
+  const { load: loadLatestExportLogs } = useLatestListRequest({
+    fetcher: (params: LoadDataParams, options) => ticketExportLogs(params, options),
+  });
+
+  const loadTickets = (params: LoadDataParams) => loadTrackTickets(params);
+
+  const loadExportLogs = (params: LoadDataParams) => loadLatestExportLogs(params);
 
   const exportCsv = async () => {
     if (exporting.value) return;
