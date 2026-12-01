@@ -1,0 +1,66 @@
+sequenceDiagram
+  autonumber
+  participant Emp as 员工 (Web / CLI)
+  participant Mgr as 部门主管
+  participant Admin as 管理员 / 审计员
+  participant API as API (TicketController / OpsController)
+  participant Cmd as TicketCommandService
+  participant DB as MySQL 8.4
+  participant Bull as Redis (Bull res-provision)
+  participant Proc as ProvisionProcessor
+  participant Exec as ProvisionExecutorService
+  participant Http as HttpCloudProviderClient
+  participant Ext as 外部 HTTP Provider
+
+  Note over Emp,DB: 1. 员工幂等提交 (含待审配额校验)
+  Emp->>API: POST /api/res/tickets<br/>(clientRequestId, spec, osImage, durationDays, purpose)
+  API->>API: JwtAuthGuard (查 Redis 黑名单) + RbacGuard (res:ticket:create)<br/>+ TicketActorService.resolve() 查库解析部门与角色
+  API->>Cmd: submit(actor, dto)
+  Cmd->>DB: 查 (applicant_id, client_request_id) 幂等键<br/>同键同载荷返 replayed=true; 同键异载荷抛 2007
+  Cmd->>DB: count(PENDING_APPROVAL) vs RES_MAX_PENDING_PER_USER (默认 50)<br/>超限记 quotaRejectedTotal 并抛业务码 2010
+  Cmd->>DB: 事务插入 res_ticket (PENDING_APPROVAL, version=1)<br/>+ res_ticket_event (SUBMITTED)
+  Cmd-->>Emp: 返回工单视图 (replayed: false)
+
+  Note over Mgr,Bull: 2. 主管范围审批 & 事务提交后投递 Bull
+  Mgr->>API: POST /api/res/tickets/:id/approve (version)
+  API->>Cmd: approve(actor, id, dto)
+  Cmd->>DB: TicketQueryService.findVisible() (DEPT 范围, 越界 2001)<br/>+ evaluateAction(APPROVE) (非本人, 否则 2005)
+  Cmd->>DB: withDeadlockRetry 事务:<br/>UPDATE res_ticket SET status=PROVISIONING, current_round=1, version+1<br/>WHERE status=PENDING_APPROVAL AND version=?<br/>+ 插入 res_ticket_approval + res_ticket_execution (QUEUED, round_no=1)<br/>+ res_ticket_event (APPROVED, EXECUTION_QUEUED)
+  Cmd->>Bull: 事务提交后 ProvisionQueueService.enqueue(executionId)<br/>(受 RES_REDIS_OP_TIMEOUT_MS=3000ms 约束, jobId=exec-<id>, attempts=3)
+  opt 入队失败或超时
+    Cmd->>DB: 不回滚审批, 追加 res_ticket_event (ENQUEUE_FAILED) 交由对账器补投
+  end
+  Cmd-->>Mgr: 返回工单视图 (PROVISIONING)
+
+  Note over Bull,Ext: 3. Worker 抢占租约 & 安全调用外部 Provider
+  Bull->>Proc: 派发 job exec-<id> (attemptsMade, attempts)
+  Proc->>Exec: execute() -> ConcurrencyGate 有界并发闸门
+  Exec->>DB: claim() 事务: SELECT res_ticket_execution FOR UPDATE<br/>CAS 抢占租约 (lease_owner=leaseToken, lease_until=NOW(3)+7s)<br/>遗留 RUNNING 尝试标 INTERRUPTED + 插入新 attempt (RUNNING)
+  Note right of Http: 构造期 CredentialVault.decryptCredential()<br/>用 RES_MASTER_KEYS 解密 AES-256-GCM 密文 enc:v1:<kid>:...
+  Exec->>Http: createInstance(idempotencyKey=ticket-<id>, spec, osImage)
+  Http->>Http: SsrfGuard.validateProviderUrl()<br/>校验协议(https) / 端口 / 禁 userinfo@ / 禁字面量内网 IP
+  Http->>Http: postProvisionWithBounds():<br/>创建墙钟 AbortController (5000ms + shutdownSignal)<br/>设置 maxRedirects=0, maxContentLength/BodyLength=65536B
+  Http->>Ext: createSsrfLookup(all:true) 校验全部 DNS IP 后发起 POST<br/>(Authorization: Bearer <token>, Connection: close)
+  Ext-->>Http: 返回 HTTP 响应 (或触发超时 / 拦截 / 连接异常)
+
+  Note over Exec,DB: 4. 统一锁序 (execution -> ticket) 写回结果
+  Exec->>DB: writeResult() 事务 (withDeadlockRetry):<br/>1) releaseExecution(): 条件更新 execution (WHERE lease_owner=? AND status=RUNNING)<br/>若 affected=0 抛 LeaseLostError 整笔放弃 (ABANDONED)<br/>2) lockTicketRow() 锁定 res_ticket
+  alt 成功 (2xx 且 instanceId / privateIp 合法)
+    Exec->>DB: attempt 置 SUCCEEDED; ticket 置 PROVISIONED<br/>写入 finished_at=NOW(3) 与 expires_at=DATE_ADD(NOW(3), duration_days)<br/>version+1 + 追加 ATTEMPT_SUCCEEDED / PROVISIONED 事件
+    Exec->>Exec: ResMetricsService.recordProvisionAttempt(SUCCEEDED)
+  else 配置错误 (HTTP 400/401/403/422 或 SSRF 拦截 -> PROVIDER_CONFIG)
+    Exec->>DB: execution 与 attempt 置 FAILED; ticket 置 PROVISION_FAILED<br/>有限返还 round_credit (round_credit < RES_MAX_CONFIG_ERROR_CREDITS 时 +1)<br/>追加 EXECUTION_FAILED (countsTowardLimit=false)
+    Exec-->>Proc: 抛出 ProvisionAttemptError (final=true, retryable=false)
+    Proc->>Bull: job.discard() 丢弃 job, 不再指数退避重试
+  else 瞬时错误 (PROVIDER_TIMEOUT / PROVIDER_UNAVAILABLE / PROVIDER_REJECTED)
+    Exec->>DB: 未达最终次则 execution 置 RETRY_WAIT + next_retry_at (数据库时钟)<br/>达最终次则置 FAILED / PROVISION_FAILED
+    Exec-->>Proc: 抛出 ProvisionAttemptError
+    Proc-->>Bull: 非最终次由 Bull 按指数退避 (3s, 9s) 重试
+  end
+
+  Note over Admin,Bull: 5. 管理员 / 审计员查询低基数运维指标
+  Admin->>API: GET /api/res/ops/metrics
+  API->>API: JwtAuthGuard + RbacGuard (res:ticket:track)<br/>+ TicketActorService 校验 DataScope.ALL (主管返回 2004)
+  API->>DB: OpsSummaryService.databasePart() 读取工单/轮次计数与时长
+  API->>Bull: WorkerStatusService.overview() 读 res:worker:snapshot:* (3s 上限)
+  API-->>Admin: ResMetricsService.toOpsMetrics() 返回低基数指标<br/>(requestsTotal, provisionAttemptsTotal, ssrfBlockedTotal, p50/p95/p99, rss)

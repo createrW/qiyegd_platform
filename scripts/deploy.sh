@@ -305,8 +305,13 @@ cmd_up() {
   check_project_working_dir
   check_ports_available
   compose config -q
+  log "构建生产镜像并启动基础依赖（mysql/redis）..."
+  compose build
+  compose up -d mysql redis
+  log "执行幂等数据库迁移，确保核心表结构就绪..."
+  compose --profile migrate run --rm migrate
   log "启动项目 ${PROJECT}（env=${DEPLOY_ENV}, api=127.0.0.1:${QY_PROD_API_PORT:-18001}, web=127.0.0.1:${QY_PROD_WEB_PORT:-18080}）"
-  compose up -d --build
+  compose up -d --no-build
   compose ps
 }
 

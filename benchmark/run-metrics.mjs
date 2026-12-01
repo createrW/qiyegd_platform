@@ -485,9 +485,13 @@ async function fetchOpsMetrics(baseUrl, token) {
 function extractMemory(metricsSnap) {
   if (!metricsSnap?.available || !metricsSnap.payload) return null;
   const p = metricsSnap.payload;
-  const mem = p.process?.memoryBytes ?? p.memory ?? p.process ?? p;
-  const rss = typeof mem.rss === 'number' ? mem.rss : (typeof p.rssBytes === 'number' ? p.rssBytes : null);
-  const heapUsed = typeof mem.heapUsed === 'number' ? mem.heapUsed : (typeof p.heapUsedBytes === 'number' ? p.heapUsedBytes : null);
+  const mem = p.api?.process ?? p.process?.memoryBytes ?? p.memory ?? p.process ?? p;
+  const rss = typeof mem.rssBytes === 'number'
+    ? mem.rssBytes
+    : (typeof mem.rss === 'number' ? mem.rss : (typeof p.rssBytes === 'number' ? p.rssBytes : null));
+  const heapUsed = typeof mem.heapUsedBytes === 'number'
+    ? mem.heapUsedBytes
+    : (typeof mem.heapUsed === 'number' ? mem.heapUsed : (typeof p.heapUsedBytes === 'number' ? p.heapUsedBytes : null));
   return { rss, heapUsed };
 }
 

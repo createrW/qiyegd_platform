@@ -212,10 +212,11 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | `POST /:id/retry` | `res:ticket:retry` | 手动重试（携带 `expectedRound`） |
 | `POST /:id/reset-rounds` | `res:ticket:retry` | 重置轮次（计划 003 KTD5）：复用重试的权限码，领域层只放行管理员，且要求开通失败、有效轮次已用尽；携带 `version` 与原因（2–500 字）；`round_credit` 设为 `current_round`，写 `ROUNDS_RESET` 事件，不自动入队 |
 | `GET /api/res/ops/summary` | `res:ticket:track` | 运维概览（计划 003 KTD11）：服务层只放行数据范围为全部的角色（管理员、审计员），主管返回 2004，员工被权限码拦截（1102）。数据库部分与 Redis 部分分开读取，Redis 部分失败或超时时 `redisAvailable=false`、`workers=null`，仍返回数据库部分；时长按数据库时钟计算，只返回计数、时长与编号 |
+| `GET /api/res/ops/metrics` | `res:ticket:track` | 运行指标（工程化交付阶段补充）：同样仅放行数据范围为全部的角色（管理员/审计员），返回运行时计数、worker 快照摘要及 API 进程内存指标 |
 
 模拟云接口（仅 `MOCK_CLOUD_ENABLED=true` 时注册；`NODE_ENV=production` 时开启会使 api 与 worker 拒绝启动，内部令牌头 `x-mock-cloud-token`，跳过 JWT 与限流，返回厂商风格原始 JSON 与真实 HTTP 状态）：`POST /api/mock-cloud/v1/instances`。
 
-业务码（追加在上游 `ErrorEnum`）：2001 不存在或无权访问、2002 状态已变化、2003 内容已被更新（版本或轮次过期）、2004 无权执行、2005 不能审批本人、2006 重试次数已达上限、2007 提交编号用于不同内容、2008 申请人无部门、2009 导出超过上限。
+业务码（追加在上游 `ErrorEnum`）：2001 不存在或无权访问、2002 状态已变化、2003 内容已被更新（版本或轮次过期）、2004 无权执行、2005 不能审批本人、2006 重试次数已达上限、2007 提交编号用于不同内容、2008 申请人无部门、2009 导出超过上限、2010 待处理工单超出配额上限。
 
 ## 12. 前端
 
@@ -313,3 +314,22 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 - 主管能力依赖“员工 + 部门主管”双角色绑定（种子迁移按此分配菜单权限，演示数据亦如此）；只绑定 `res_manager` 的账号没有提交与重试权限。
 - 前端以 vite dev server 运行，未提供生产构建的部署配置。
 - 本 MVP 不支持生产运行。模拟云的生产禁开（`NODE_ENV=production` 且 `MOCK_CLOUD_ENABLED=true` 时 api 与 worker 拒绝启动）只防误配，不代表存在可用的生产开通配置：worker 唯一的 `CloudProvider` 实现只调用模拟云，接入真实云时须实现新的 `CloudProvider` 并重新评估这条规则。保护只认精确的 `production` 取值（去空白、不分大小写），`NODE_ENV` 未设置或取 `prod`、`staging` 等别名时不生效，属有意取舍。
+
+## 16. 工程化交付演进（Route B：小而美独立系统 + 轻量 CLI 示例）
+
+在 MVP 与加固版之后，为满足少量团队（1–20 人）可验证、可观测、安全与可部署交付，按 [ADR-001](adr-001-product-route-and-contracts.md) 选择了 Route B（保留全栈闭环并补齐生产基础设施与 CLI 示例），主要演进如下：
+
+1. **安全与外部开通扩展点**：
+   - `security/credential-vault.ts`：AES-256-GCM 多密钥版本（`kid`）凭据加解密与密钥轮换支持。
+   - `security/ssrf-guard.ts`：拦截内网/环回/链路本地与云元数据（`169.254.0.0/16`、`fd00:ec2::254` 等），配合自定义 `lookup(all:true)` 防 DNS 重绑定与重定向绕过。
+   - `worker/http-cloud-provider.client.ts`：受控外部 HTTP 开通驱动（`RES_PROVIDER_DRIVER=mock|http`），强制墙钟总超时、64KB 响应上限、禁止重定向与严格 schema 校验。
+   - `domain/csv.ts`：增强前置空白及控制字符后的公式前缀转义；`ticket.controller.ts#export` 添加 `X-Content-Type-Options: nosniff`。
+   - `ticket-command.service.ts`：新增单用户未结束工单配额（`RES_MAX_PENDING_PER_USER`，默认 50，超限抛业务码 `2010`）与结构化 `ResLog` 日志。
+2. **可观测与前端生命周期收口**：
+   - `observability/res-metrics.service.ts` 与 `GET /api/res/ops/metrics`：提供核心业务计数器、worker 最近一次对账统计及进程内存快照。
+   - 前端 `useLatestListRequest.ts` 与页面组件增加切换请求取消与卸载清理（`AbortController` + 序号去重）。
+3. **生产容器编排、隔离、CLI 与架构图**：
+   - `deploy/`（非 root API/Worker 容器、Nginx 反向代理与安全响应头）及 `scripts/deploy.sh`（冷启动构建、迁移、在线备份、SHA256 校验与无损回滚恢复）。
+   - `examples/ticket-cli.mjs`：零依赖 Node 22 客户端命令行示例。
+   - 独立可渲染 Mermaid 图表位于 `docs/architecture/diagrams/`（`system-architecture.mmd`、`request-provision-sequence.mmd`、`failure-recovery-flow.mmd`）。
+4. **实测基准**：详见 [工程化基准实测报告](../validation/2026-12-01-engineering-metrics-report.md)（1/5/10 并发幂等提交与异步开通端到端实测）。

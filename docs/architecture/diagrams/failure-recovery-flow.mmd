@@ -1,0 +1,88 @@
+flowchart TD
+  subgraph f1["① Worker kill -9 / 1s 强杀与中断收敛（已实现）"]
+    f1_start(["Worker 强杀崩溃: attempt 遗留 RUNNING<br/>旧 lease_owner 尚在持有租约"])
+    f1_lease["MySQL 租约 lease_until (7s) 到期<br/>(< NOW(3) 允许重新抢占)"]
+    f1_bull["Bull 锁 lockDuration (15s) 到期<br/>stalledInterval (5s) 巡检回收 job 回等待队列<br/>(stalled 不计入 attemptsMade, maxStalledCount=2)"]
+    f1_claim["存活/重启 Worker 抢占租约<br/>遗留 RUNNING 标为 INTERRUPTED<br/>写 ATTEMPT_INTERRUPTED (不计入 failed_attempts)"]
+    f1_limit{"本轮中断次数 >= 3<br/>(INTERRUPTED_ATTEMPT_LIMIT)?"}
+    f1_fail["轮次置 FAILED / 工单置 PROVISION_FAILED<br/>原因 WORKER_INTERRUPTED_REPEATEDLY"]
+    f1_idemp["插入新 attempt 并以幂等键 ticket-<id> 调用<br/>返回已创建实例或新开 (防重开)<br/>迟到旧 Worker 写库因 lease_owner 不匹配被 ABANDONED"]
+
+    f1_start --> f1_lease
+    f1_lease --> f1_bull
+    f1_bull --> f1_claim
+    f1_claim --> f1_limit
+    f1_limit -->|"是"| f1_fail
+    f1_limit -->|"否"| f1_idemp
+  end
+
+  subgraph f2["② 入队失败 / 投递丢失与对账隔离收敛（已实现）"]
+    f2_start(["事务提交后入队失败/超时 -> 写 ENQUEUE_FAILED (不回滚)<br/>或 Redis 丢失 job"])
+    f2_scan["ProvisionReconcilerService 启动及每 15s 扫描<br/>筛选 QUEUED/RUNNING/RETRY_WAIT & 租约过期<br/>年龄 > 20s & reconcile_failures < 5 (单批 50)"]
+    f2_lock["逐行开启事务 + SELECT ... FOR UPDATE 行锁隔离复核"]
+    f2_check{"工单仍在开通中 & 中断 < 3<br/>& 剩余自动尝试 > 0?"}
+    f2_close["关闭孤儿轮次或置失败<br/>(TICKET_NOT_PROVISIONING / ATTEMPTS_EXHAUSTED)"]
+    f2_req_cnt{"requeue_count >= 5<br/>(RES_REQUEUE_LIMIT)?"}
+    f2_req_fail["若 job 仍丢失则置失败<br/>RECONCILE_REQUEUE_LIMIT"]
+    f2_requeue["ensureRequeued() 移除已结束旧 job<br/>按剩余次数补投并写 EXECUTION_REQUEUED<br/>requeue_count+1, reconcile_failures=0"]
+    f2_err{"逐行异常分类"}
+    f2_infra["RedisOpError / DB 连接错误<br/>回滚当前行、不计数<br/>reconcile.scan_aborted 提前结束本轮"]
+    f2_dl["MySQL 1213/1205 死锁或锁等待<br/>跳过标 DEFERRED, 不计数, 继续下一行"]
+    f2_row_err["其他异常: 回滚后另开短事务<br/>reconcile_failures + 1"]
+    f2_q_chk{"reconcile_failures >= 5<br/>(RES_RECONCILE_FAILURE_LIMIT)?"}
+    f2_quarantine["打日志 reconcile.quarantined 进入 QUARANTINED<br/>退出自动候选集 (不阻断其他轮次)"]
+    f2_runbook["运维按 pre-launch-checklist.md Runbook 恢复<br/>1. 查 /api/res/ops/summary 与 worker 日志<br/>2. 核对 DB 上下文与云侧幂等实例<br/>3. 复位 reconcile_failures=0, last_reconciled_at=NULL<br/>或按 execution->ticket 锁序人工止损"]
+
+    f2_start --> f2_scan
+    f2_scan --> f2_lock
+    f2_lock -->|"正常复核"| f2_check
+    f2_check -->|"否"| f2_close
+    f2_check -->|"是"| f2_req_cnt
+    f2_req_cnt -->|"是"| f2_req_fail
+    f2_req_cnt -->|"否 (job 缺失或已结束)"| f2_requeue
+    f2_lock -->|"捕获异常"| f2_err
+    f2_err -->|"基础设施故障"| f2_infra
+    f2_err -->|"死锁/锁等待"| f2_dl
+    f2_err -->|"其他异常"| f2_row_err
+    f2_row_err --> f2_q_chk
+    f2_q_chk -->|"否"| f2_scan
+    f2_q_chk -->|"是"| f2_quarantine
+    f2_quarantine --> f2_runbook
+  end
+
+  subgraph f3["③ Redis 故障 (停机 / 挂起 / 撤销脚本权限)（已实现）"]
+    f3_start(["Redis 不可用或高延迟挂起"])
+    f3_probe["GET /api/readyz (ProbeMiddleware 绕过守卫)<br/>ProbeService 并行检查 MySQL & Redis (2s 上限)<br/>返回 HTTP 503 (checks.redis: 'down')"]
+    f3_hb["WorkerHeartbeatService 写 Redis 失败<br/>不刷新 /tmp/res-worker-heartbeat<br/>30s 后 Docker healthcheck 显示 unhealthy"]
+    f3_guard["JwtAuthGuard 在判断 @Public 前查黑名单<br/>受保护业务与 /ops/summary, /ops/metrics 被拦截<br/>(按 Runbook 改查 /readyz 与直连 MySQL 只读 SQL)"]
+    f3_bound["已过鉴权的入队与对账补投<br/>withRedisTimeout 3s 上限超时放弃<br/>立即回滚事务并释放 MySQL 行锁"]
+    f3_conv["Redis 恢复后收敛: 迟到命令由 jobId=exec-<id> 去重<br/>ENQUEUE_FAILED 轮次由对账器每 15s 自动补投"]
+
+    f3_start --> f3_probe
+    f3_start --> f3_hb
+    f3_start --> f3_guard
+    f3_start --> f3_bound
+    f3_bound --> f3_conv
+  end
+
+  subgraph f4["④ SSRF / DNS Rebinding / Slowloris 攻击拦截路径（已实现）"]
+    f4_start(["HttpCloudProviderClient 发起开通请求"])
+    f4_url{"validateProviderUrl() 静态校验<br/>仅 https (除非 allowHttp) / 合法端口<br/>禁 userinfo@ / 禁字面量私网 IP"}
+    f4_dns{"createSsrfLookup(all: true) DNS 校验<br/>全量 IP 拦截私网/环回/CGNAT/IPv6 映射<br/>硬拦截云元数据 169.254.0.0/16 & fd00:ec2::254"}
+    f4_slow{"墙钟级 AbortController<br/>(RES_PROVIDER_TIMEOUT_MS=5000ms + shutdownSignal)<br/>是否命中 Slowloris 慢速响应超时?"}
+    f4_redir{"响应边界检查<br/>maxRedirects=0 (禁 3xx)<br/>& 响应体 <= 65536B & 实例字段合法?"}
+    f4_ssrf_blk["抛 SsrfBlockedError -> metrics.recordSsrfBlocked()<br/>映射为 PROVIDER_CONFIG (retryable=false, 文本脱敏)<br/>有限返还 round_credit (上限 3) + job.discard()"]
+    f4_to["强制中止底层 socket<br/>映射为 PROVIDER_TIMEOUT (可重试)<br/>下次尝试以 ticket-<id> 幂等收敛"]
+    f4_rej["映射为 PROVIDER_REJECTED (可重试)<br/>进入 Bull 指数退避重试 (3s, 9s)"]
+    f4_ok(["2xx 校验通过<br/>写回 PROVISIONED + expires_at"])
+
+    f4_start --> f4_url
+    f4_url -->|"被拦截"| f4_ssrf_blk
+    f4_url -->|"通过"| f4_dns
+    f4_dns -->|"命中禁止网段 / DNS Rebinding"| f4_ssrf_blk
+    f4_dns -->|"全部解析 IP 安全"| f4_slow
+    f4_slow -->|"超时 / 取消"| f4_to
+    f4_slow -->|"按时返回"| f4_redir
+    f4_redir -->|"3xx 重定向 / 超长 / 缺字段"| f4_rej
+    f4_redir -->|"通过"| f4_ok
+  end

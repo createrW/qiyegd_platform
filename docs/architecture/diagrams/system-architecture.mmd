@@ -1,0 +1,87 @@
+flowchart TB
+  subgraph clients["接入端与反向代理（已实现）"]
+    web_user["浏览器用户<br/>Vue 3.5 + Ant Design Vue 4.2<br/>views/resource-ticket/{my,approval,track,detail}"]
+    cli_user["薄 CLI 客户端<br/>examples/ticket-cli.mjs<br/>Node 22 零依赖: login / submit / detail / ops-metrics"]
+    nginx["生产反代 Nginx<br/>deploy/nginx.conf (:18080 -> :80)<br/>SPA try_files + /api/api/ 重写 + /api/ + /socket.io/<br/>安全响应头: nosniff / SAMEORIGIN / Referrer-Policy"]
+    vite_proxy["开发反代 Vite Dev Server<br/>frontend/vite.config.ts (:8088)<br/>^/api 重写代理至 api:7001"]
+  end
+
+  subgraph api_proc["API 进程: node dist/main.js (:7001, AppModule + ResourceTicketModule)（已实现）"]
+    probe_mw["ProbeModule -> ProbeMiddleware<br/>GET /api/healthz (存活 200)<br/>GET /api/readyz -> ProbeService<br/>并行检查 MySQL SELECT 1 与 Redis PING (2s 上限, 200/503)<br/>直接响应, 绕过全局守卫与限流"]
+    guards["全局守卫与拦截器<br/>JwtAuthGuard (校验 Redis 黑名单与已签发 Token)<br/>RbacGuard (查库覆盖角色)<br/>ThrottlerGuard (工单 max(300, THROTTLE_LIMIT)/60s)<br/>ResMetricsInterceptor (API 请求计数)"]
+    ticket_ctrl["TicketController (/api/res/tickets)<br/>meta / mine / approvals / track / export (CSV)<br/>detail / submit / edit / withdraw / approve / reject / retry / reset-rounds"]
+    ops_ctrl["OpsController (/api/res/ops)<br/>GET /summary (OpsSummaryService)<br/>GET /metrics (ResMetricsService 低基数指标 + p50/p95/p99)<br/>仅放行 DataScope.ALL (管理员 / 审计员)"]
+    ticket_cmd["领域与业务服务层<br/>TicketCommandService + TicketActorService + TicketQueryService<br/>单用户待审配额 RES_MAX_PENDING_PER_USER (默认 50, 码 2010)<br/>TicketEventService (只追加) + ResLog (结构化白名单日志)<br/>ProvisionQueueService.enqueue() (等待上限 3000ms)"]
+    mock_cloud["MockCloudModule (ConditionalModule 条件加载)<br/>仅 MOCK_CLOUD_ENABLED=true 且 NODE_ENV!=production 时注册<br/>POST /api/mock-cloud/v1/instances (x-mock-cloud-token)"]
+  end
+
+  subgraph worker_proc["Worker 进程: node dist/worker.js (WorkerModule + TicketWorkerModule)（已实现）"]
+    worker_boot["worker-bootstrap.ts<br/>启动超时 RES_WORKER_STARTUP_TIMEOUT_MS=60s<br/>未捕获异常或启动超时以退出码 1 退出"]
+    processor["ProvisionProcessor (@Processor 'res-provision')<br/>@Process('provision', concurrency=PROVISION_CONCURRENCY)<br/>代码默认 4 (docker-compose.prod.yml 默认 2)"]
+    executor["ProvisionExecutorService<br/>ConcurrencyGate 有界并发 + CAS 租约 (leaseMs=7000ms)<br/>统一锁序 execution -> ticket + withDeadlockRetry<br/>PROVIDER_CONFIG 有限返还 round_credit (上限 3) + job.discard()"]
+    provider_abs{"CloudProvider 抽象<br/>RES_PROVIDER_DRIVER"}
+    mock_client["mock: CloudProviderClient<br/>postProvisionWithBounds -> MockCloudModule"]
+    http_client["http: HttpCloudProviderClient<br/>CredentialVault (AES-256-GCM enc:v1: + RES_MASTER_KEYS)<br/>SsrfGuard (validateProviderUrl + createSsrfHttpAgents + createSsrfLookup)<br/>AbortController 墙钟超时 5000ms + maxRedirects=0 + 65536B 上限"]
+    reconciler["ProvisionReconcilerService<br/>启动及每 15s 扫描年龄>20s 轮次 (单批 50, 逐行行锁)<br/>补投上限 5 (RECONCILE_REQUEUE_LIMIT) / 失败隔离上限 5 (QUARANTINED)"]
+    heartbeat["WorkerHeartbeatService<br/>每 5s MULTI 写 res:worker:heartbeat:<id> (15s) + last-seen (24h)<br/>+ res:worker:snapshot:<id> (队列深度与对账统计)<br/>写成功后刷新 /tmp/res-worker-heartbeat (30s 健康检查)"]
+  end
+
+  subgraph infra_layer["持久化存储、外部接口与生产运维（已实现）"]
+    mysql[("MySQL 8.4 (mysql:8.4.13)<br/>8 张表: res_ticket / res_ticket_approval / res_ticket_execution<br/>res_ticket_attempt / res_ticket_event / res_export_log<br/>mock_cloud_instance / mock_cloud_request + sys_*")]
+    redis[("Redis 7.4 AOF (redis:7.4.12-alpine)<br/>Bull res-provision 队列 (前缀 res:provision)<br/>lockDuration=15s / stalledInterval=5s / maxStalledCount=2<br/>token 黑名单 + worker 心跳与快照")]
+    ext_cloud["外部 HTTP Cloud Provider (HTTPS)<br/>幂等键 idempotencyKey: ticket-<id>"]
+    deploy_ops["生产编排与备份恢复闭环<br/>deploy/docker-compose.prod.yml (含一次性 migrate profile)<br/>scripts/deploy.sh: up / migrate / rollback / backup / restore<br/>.artifacts/backups/<proj>/<ts>/ (mysql.sql.gz + redis/ + SHA256SUMS)"]
+  end
+
+  subgraph future_evo["未来演进项（未实现，仅规划参考，不与已实现能力混淆）"]
+    f_cloud["真实公有云异步编排驱动 + 资源标签 qiyegd-ticket-id<br/>租约心跳续期 + 单调递增围栏令牌 (Fencing Token)"]
+    f_lifecycle["资源到期自动销毁回收 + 邮件/IM 通知 + 审批超时升级"]
+    f_scale["跨主机 3+ Worker 压测 + Redis 分布式限流 ThrottlerStorage<br/>外部 Prometheus / Alertmanager 时序告警"]
+  end
+
+  web_user -->|"生产静态与 /api 流量"| nginx
+  web_user -->|"本地开发流量"| vite_proxy
+  cli_user -->|"直连或经反代 REST/JSON"| nginx
+  cli_user -->|"本地直连 :7001/api"| probe_mw
+  nginx -->|"反代 /api/* 与 /socket.io/*"| probe_mw
+  vite_proxy -->|"去掉一层 /api"| probe_mw
+
+  probe_mw -->|"探针直接放行响应"| mysql
+  probe_mw -->|"探针直接放行响应"| redis
+  probe_mw -->|"业务请求进入管道"| guards
+  guards --> ticket_ctrl
+  guards --> ops_ctrl
+
+  ticket_ctrl --> ticket_cmd
+  ops_ctrl -->|"读取聚合指标与工单状态"| mysql
+  ops_ctrl -->|"读取 worker 快照与在线状态"| redis
+  ticket_cmd -->|"事务写入工单/审批/轮次/事件"| mysql
+  ticket_cmd -->|"提交后入队 exec-<id> (3s 上限)"| redis
+
+  worker_boot --> processor
+  worker_boot --> reconciler
+  worker_boot --> heartbeat
+  redis -->|"派发 job exec-<id>"| processor
+  processor --> executor
+  executor -->|"CAS 租约抢占与结果回写"| mysql
+  executor --> provider_abs
+  provider_abs -->|"mock"| mock_client
+  provider_abs -->|"http"| http_client
+  mock_client -->|"POST /api/mock-cloud/v1/instances"| mock_cloud
+  mock_cloud -->|"记录实例与请求日志"| mysql
+  http_client -->|"HTTPS + Bearer + 幂等键"| ext_cloud
+
+  reconciler -->|"逐行行锁扫描与补投计数"| mysql
+  reconciler -->|"补投缺失/异常 job (3s 上限)"| redis
+  heartbeat -->|"MULTI 写心跳与快照"| redis
+  heartbeat -->|"getJobCounts (3s 上限)"| redis
+
+  deploy_ops -.->|"编排启动/迁移/备份恢复"| mysql
+  deploy_ops -.->|"AOF 快照备份与恢复"| redis
+  deploy_ops -.->|"镜像构建与启停"| api_proc
+  deploy_ops -.->|"镜像构建与启停"| worker_proc
+
+  style future_evo fill:#f8fafc,stroke:#94a3b8,stroke-dasharray: 6 4
+  style f_cloud fill:#ffffff,stroke:#94a3b8,stroke-dasharray: 4 4
+  style f_lifecycle fill:#ffffff,stroke:#94a3b8,stroke-dasharray: 4 4
+  style f_scale fill:#ffffff,stroke:#94a3b8,stroke-dasharray: 4 4

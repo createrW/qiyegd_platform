@@ -1,0 +1,134 @@
+# 合成数据端到端 CLI 与故障恢复演示记录（脱敏版）
+# 目标环境：qiyegd-int (http://127.0.0.1:17001/api)，已隐去登录口令与 Bearer Token
+
+## 1. 薄 CLI 正常全流程（幂等提交 -> 重放 -> 主管审批 -> Worker 异步开通 -> /ops/summary）
+[demo-flow] 1. 使用现有申请人 bearer token（token=****31yI）
+[demo-flow] 2. 提交工单 #448（clientRequestId=a2ef3241-35bd-48f5-a358-cfc1483e446e, status=PENDING_APPROVAL, version=1）
+[demo-flow] 3. 幂等校验：重复提交相同 clientRequestId 返回 #448（replayed=true）
+[demo-flow] 4. 主管已同意（token=****6DwM, status=PROVISIONING, version=2）
+[demo-flow] 5. 当前工单详情：#448 status=PROVISIONED instanceId=i-0e678e0f908074f5 events=6
+[demo-flow] 6. 运维概览：redisAvailable=true workersOnline=1
+
+## 2. 故障定位与重试恢复（查看 demo --reset 生成的开通失败工单并手动重试恢复）
+定位到失败工单: id=447, status=PROVISION_FAILED, currentRound=1/3, lastErrorCode=PROVIDER_UNAVAILABLE, lastErrorMessage=开通接口暂不可用（HTTP 503）：CAPACITY_UNAVAILABLE 模拟云：资源池容量不足（mode=fail）
+触发重试响应: code=200, status=PROVISIONING, currentRound=2
+重试后终态: id=447, status=PROVISIONED, instanceId=i-69458963f42ae041, instanceIp=10.21.95.71, expiresAt=2026-12-08T13:44:32.490Z
+
+## 3. Worker 结构化故障与恢复链路日志摘录（ResLog 白名单字段）
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:42:31 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=50 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:42:46 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=21 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:43:01 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=158 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:43:16 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=40 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:43:31 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=28 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:43:46 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=99 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:44:01 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=9 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:44:16 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=12 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:44:31 PM [32m    LOG[39m [38;5;3m[ProvisionReconcilerService] [39m[32mevent=reconcile.scan durationMs=33 aborted=false deferred=0 errors=0 failed=0 healthy=0 quarantined=0 requeued=0 scanned=0 src=ProvisionReconcilerService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:44:32 PM [32m    LOG[39m [38;5;3m[ProvisionExecutorService] [39m[32mevent=attempt.started ticketId=447 executionId=339 attemptNo=1 workerId=bbcca24ed34a:7:aa7b93 attemptsMade=0 roundNo=2 src=ProvisionExecutorService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:44:32 PM [32m    LOG[39m [38;5;3m[ProvisionExecutorService] [39m[32mevent=attempt.succeeded ticketId=447 executionId=339 attemptNo=1 workerId=bbcca24ed34a:7:aa7b93 durationMs=20 src=ProvisionExecutorService[39m
+worker-7  | [32m[Nest] 7  - [39m12/01/2026, 9:44:32 PM [32m    LOG[39m [38;5;3m[ProvisionExecutorService] [39m[32mevent=round.provisioned ticketId=447 executionId=339 attemptNo=1 workerId=bbcca24ed34a:7:aa7b93 roundNo=2 src=ProvisionExecutorService[39m
+
+## 4. 实时低基数观测端点 GET /api/res/ops/metrics 摘录
+{
+  "generatedAt": "2026-12-01T13:44:33.069Z",
+  "api": {
+    "requestsTotal": 70,
+    "provisionAttemptsTotal": [],
+    "ssrfBlockedTotal": 0,
+    "quotaRejectedTotal": 0,
+    "reconcileScansTotal": 0,
+    "provisionLatencyMs": {
+      "sampleCount": 0,
+      "windowSize": 0,
+      "p50Ms": null,
+      "p95Ms": null,
+      "p99Ms": null
+    },
+    "process": {
+      "rssBytes": 163700736,
+      "heapUsedBytes": 90188728,
+      "uptimeSeconds": 174
+    }
+  },
+  "tickets": {
+    "PENDING_APPROVAL": 1,
+    "REJECTED": 1,
+    "WITHDRAWN": 1,
+    "PROVISIONING": 0,
+    "PROVISIONED": 3,
+    "PROVISION_FAILED": 0
+  },
+  "redisAvailable": true,
+  "workers": {
+    "online": 1,
+    "lastSeenAt": "2026-12-01T13:44:31.614Z",
+    "queueDepth": {
+      "waiting": 0,
+      "active": 0,
+      "delayed": 0,
+      "failed": 28
+    },
+    "lastSuccessfulReconcileAt": "2026-12-01T13:44:31.374Z",
+    "snapshots": [
+      {
+        "workerId": "bbcca24ed34a:7:aa7b93",
+        "at": "2026-12-01T13:44:31.614Z",
+        "queue": {
+          "waiting": 0,
+          "active": 0,
+          "delayed": 0,
+          "failed": 28
+        },
+        "reconcile": {
+          "last": {
+            "finishedAt": "2026-12-01T13:44:31.374Z",
+            "scanned": 0,
+            "healthy": 0,
+            "requeued": 0,
+            "failed": 0,
+            "deferred": 0,
+            "errors": 0,
+            "quarantined": 0,
+            "aborted": false,
+            "durationMs": 33
+          },
+          "lastSuccessful": {
+            "finishedAt": "2026-12-01T13:44:31.374Z",
+            "scanned": 0,
+            "healthy": 0,
+            "requeued": 0,
+            "failed": 0,
+            "deferred": 0,
+            "errors": 0,
+            "quarantined": 0,
+            "aborted": false,
+            "durationMs": 33
+          }
+        },
+        "metrics": {
+          "provisionAttemptsTotal": [
+            {
+              "outcome": "FAILED",
+              "errorCode": "PROVIDER_UNAVAILABLE",
+              "count": 12
+            },
+            {
+              "outcome": "SUCCEEDED",
+              "errorCode": "NONE",
+              "count": 15
+            }
+          ],
+          "ssrfBlockedTotal": 0,
+          "reconcileScansTotal": 28,
+          "provisionLatencyMs": {
+            "sampleCount": 27,
+            "windowSize": 27,
+            "p50Ms": 16,
+            "p95Ms": 33,
+            "p99Ms": 34
+          }
+        }
+      }
+    ]
+  }
+}

@@ -45,6 +45,8 @@
 | `.github/workflows/` | `DOCKER_CONTEXT=colima-qiyegd docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7`；改到的检查脚本要实际运行一次 |
 | worker 的执行与恢复 | `scripts/devenv.sh crash-test`；涉及 Redis 时再加 `scripts/devenv.sh redis-fault-test`，涉及租约、对账或多副本时再加 `scripts/devenv.sh multi-worker-test` |
 | `scripts/devenv.sh` 与 `devenv/` | `/bin/bash -n scripts/devenv.sh`，并实际运行改到的子命令 |
+| `deploy/` 与 `scripts/deploy.sh` | `/bin/bash -n scripts/deploy.sh`，使用隔离项目名执行构建、迁移与备份恢复冒烟 |
+| `examples/` 与 `benchmark/` | `node --check examples/ticket-cli.mjs` 与 `node --check benchmark/run-metrics.mjs` |
 
 只跑一个测试文件或一个用例：
 

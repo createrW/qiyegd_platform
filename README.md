@@ -2,7 +2,7 @@
 
 <p align="center">
   员工申请开发用云主机 → 部门主管审批 → 后台异步开通 → 结果可查 → 审计可追溯<br/>
-  本地可运行的 MVP，重点在<b>事务一致性、服务端权限与异步任务可靠性</b>（NestJS + Vue 3 全栈）
+  聚焦<b>事务一致性、服务端权限、异步任务可靠性与可生产交付</b>（NestJS + Vue 3 全栈）
 </p>
 
 <p align="center">
@@ -63,7 +63,7 @@ flowchart LR
 图里的“开通接口”“worker”等术语见[核心概念](#核心概念)。
 
 > [!NOTE]
-> **范围**：这是一个在本机运行的 MVP。只支持一种资源（开发测试云主机）与一级审批；开通接口由仓库内的模拟云实现，没有对接真实云厂商；没有生产部署配置，也没有做过性能测试。完整的清单见[边界与已知限制](#边界与已知限制)。
+> **范围**：当前定位为适合少量团队（1–20 名用户）的小而美独立系统，同时提供零依赖 CLI 示例。默认以仓库内模拟云演示全流程，也支持切换受控外部 HTTP 开通驱动（含 AES-256-GCM 凭据加密与 SSRF 防护），并配有独立的生产 Docker Compose 部署方案与 1/5/10 并发实测基准。完整的边界见[边界与已知限制](#边界与已知限制)。
 
 ## 目录
 
@@ -309,6 +309,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 | `POST /:id/reset-rounds` | 重置轮次（仅管理员，轮次用尽时可用），携带 `version` 与原因 |
 | `GET /export`、`GET /export-logs` | 导出 CSV、导出记录 |
 | `GET /api/res/ops/summary` | 运维概览（仅管理员与审计员）：各状态工单数、最久待审批时长、各活动状态最久的轮次、近 15 分钟失败的轮次、被暂停对账的轮次、即将到期与已到期数、在线 worker 与队列深度；只含计数、时长与编号 |
+| `GET /api/res/ops/metrics` | 运行指标快照（仅管理员与审计员）：工单提交/开通结果计数、worker 最近一次对账统计及 API 进程 `rssBytes` / `heapUsedBytes` |
 
 提交申请的请求体示例：
 
@@ -338,6 +339,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 | `2007` | 同一个提交编号被用于不同的内容 |
 | `2008` | 申请人没有所属部门 |
 | `2009` | 导出行数超过上限 |
+| `2010` | 当前用户待处理/进行中工单数量达到配额上限 |
 
 </details>
 
@@ -466,14 +468,17 @@ sequenceDiagram
 
 | 层次 | 覆盖内容 | 规模 | 子命令 |
 | --- | --- | --- | --- |
-| 后端单元测试 | 状态机、数据范围、动作资格、重试判定、CSV 转义、配置校验等纯函数 | 13 个套件、156 个用例（含上游原有 5 个套件） | `test` |
-| 后端集成测试 | 真实 MySQL 与 Redis：并发、幂等、租约、对账、队列、模拟云 | 8 个套件、97 个用例 | `test:int` |
-| API 验收 | 对运行中的 api 与 worker 发真实 HTTP：越权矩阵、幂等与并发、失败重试、重复投递、全链路 | 5 个套件、10 个用例 | `acceptance` |
+| 后端单元测试 | 状态机、数据范围、动作资格、重试判定、CSV 转义、配置校验、SSRF、AES-GCM 凭据加密、外部 HTTP 驱动与指标服务 | 23 个套件、272 个用例（含上游原有 5 个套件） | `test` |
+| 后端集成测试 | 真实 MySQL 与 Redis：并发、幂等、租约、对账、队列、模拟云、限流与二期安全加固 | 12 个套件、157 个用例 | `test:int` |
+| API 验收 | 对运行中的 api 与 worker 发真实 HTTP：越权矩阵、幂等与并发、失败重试、重复投递、重置轮次、运维概览与全链路 | 7 个套件、115 个用例 | `acceptance` |
 | 崩溃恢复 | 对 worker 执行 `kill -9`，以及任务投递丢失 | 2 个场景，可附带浏览器观察 | `crash-test` |
-| Redis 故障注入 | 停机、挂起、撤销脚本权限 | 3 种故障 | `redis-fault-test` |
-| 多副本验证 | 两个 worker 副本：任务丢失、租约竞争、并发审批，以及 `kill -9` 其中一个副本 | 对照组 1 轮、kill 组 3 轮 | `multi-worker-test` |
-| 前端单元测试 | 业务码映射、轮询策略、元数据恢复与焦点 | 6 个文件、37 个用例（含上游原有用例） | `fe:check` |
-| 浏览器 E2E | 全链路、刷新一致性、导出、越权、失败重试、重复点击、元数据恢复、并发刷新 | 11 个用例 × Chromium、Firefox、WebKit | `e2e:cross` |
+| Redis 故障注入 | 停机、挂起、撤销脚本权限、健康探针观察 | 4 种场景 | `redis-fault-test` |
+| 优雅关闭与强杀 | 开通进行中对 worker 发送 SIGTERM 及 `docker stop -t 1` 强杀后对账恢复 | 2 种场景 | `sigterm-test` |
+| 多副本验证 | 两个 worker 副本并存时的验证：任务丢失、租约竞争、并发审批，以及 `kill -9` 其中一个副本 | 对照组 1 轮、kill 组 3 轮 | `multi-worker-test` |
+| 前端单元测试 | 业务码映射、轮询策略、元数据恢复与焦点、异步请求竞争与卸载取消 | 7 个文件、53 个用例（含上游原有用例） | `fe:check` |
+| 浏览器 E2E | 全链路、刷新一致性、导出、越权、失败重试、重复点击、元数据恢复、并发刷新与运维概览 | 14 个用例（支持 Chromium / Firefox / WebKit） | `e2e` / `e2e:cross` |
+| 生产容器与备份恢复 | 独立生产 Compose（Nginx + 非 root API/Worker）、错误配置拒绝启动、外部 HTTP 开通、备份校验与恢复 | 端到端演练 | `scripts/deploy.sh` |
+| 小样本并发基准 | 并发 1 / 5 / 10 下幂等提交 P50/P95/RPS 与异步开通耗时、内存增量观测 | `benchmark/run-metrics.mjs` | `node benchmark/run-metrics.mjs` |
 
 - 上表的数字来自实际运行记录，命令、提交号与输出摘录见[加固测试报告][doc-hardening-report]与 [MVP 测试报告][doc-mvp-report]。
 - 报告把“已验证”“已验证但有缺陷”“仍未验证”分开写。文中的恢复时长、持锁时长都是**单次观测**，不是性能结论。
@@ -495,9 +500,12 @@ sequenceDiagram
 | [`frontend/src/views/resource-ticket/`](frontend/src/views/resource-ticket) | 我的申请、审批队列、工单追踪、工单详情 |
 | [`frontend/src/api/resource-ticket/`](frontend/src/api/resource-ticket) | 类型化的接口封装 |
 | [`e2e/`](e2e) | Playwright 用例与辅助 |
-| [`devenv/`](devenv)、[`docker-compose.yml`](docker-compose.yml) | 隔离的开发环境 |
+| [`devenv/`](devenv)、[`docker-compose.yml`](docker-compose.yml) | 隔离的开发环境（支持按 worktree / 端口隔离） |
+| [`deploy/`](deploy)、[`scripts/deploy.sh`](scripts/deploy.sh) | 生产容器镜像（Nginx + 非 root API/Worker）、独立编排、迁移、备份与回滚脚本 |
+| [`examples/`](examples) | 零依赖 Node 22 工单客户端 CLI 示例（`ticket-cli.mjs`） |
+| [`benchmark/`](benchmark) | 并发 1/5/10 基准脚本（`run-metrics.mjs`） |
 | [`scripts/devenv.sh`](scripts/devenv.sh) | 环境、构建与测试的统一入口 |
-| [`docs/`](docs) | 架构说明、实现计划、测试报告与证据 |
+| [`docs/`](docs) | 架构说明、架构图表（Mermaid）、上线检查表、云部署调研、测试报告、演示指引与简历总结 |
 
 ## 与上游的关系
 
@@ -523,11 +531,11 @@ sequenceDiagram
 
 **没有做的事**
 
-- 没有对接真实云厂商，也没有生产部署配置；只支持一种资源与一级审批。
-- 没有做吞吐、容量与性能测试。
+- 没有对接公有云真实账号计费环境，只支持一种资源与一级审批；外部 HTTP 开通驱动已在受控桩服务上验证。
+- 仅在并发 1/5/10（每次 30 请求）小规模团队假设下做了真实基准测量，未做数百并发压测。
 - 多副本只验证了 2 个 worker 副本、同一台虚拟机、每轮 20 张工单；更多副本、跨主机与长时间运行没有验证。
-- 浏览器验证针对的是 vite 开发服务器与桌面视口，没有覆盖生产构建、移动视口与真实设备。
-- 只在 Apple 芯片的 macOS 加 colima 上验证过，Linux 宿主机与 Docker Desktop 没有验证。
+- 已完成生产容器构建与冷启动冒烟（含 Nginx 非 dev server 运行与备份恢复演练），但移动视口兼容与免费云托管（Render/Fly/TiDB/Upstash）实机部署尚未执行。
+- 只在 Apple 芯片的 macOS 加 colima 上验证过，Linux 宿主机与 Docker Desktop 没有验证（CI 在 GitHub Linux runner 上验证构建与检查门禁）。
 
 **已知的技术限制**
 
@@ -547,6 +555,10 @@ sequenceDiagram
 | [加固计划][doc-hardening-plan] | 残留风险的收口：Redis 有界等待、故障注入、跨浏览器验证等 |
 | [MVP 测试报告][doc-mvp-report] | 各层测试的实际结果、验收条目对照、偏差与盲区 |
 | [加固测试报告][doc-hardening-report] | 故障注入修复前后对比、跨浏览器运行记录、从零克隆验证、多副本验证 |
+| [生产标准补齐报告][doc-prod-report] | 计划 003 生产就绪补齐与 U15 上线前清单验证记录 |
+| [工程化基准实测报告][doc-metrics-report] | 并发 1/5/10 幂等提交与异步开通端到端 P50/P95、RPS 与内存实测 |
+| [上线前检查表][doc-checklist] | 安全、可观测、备份恢复与免费云适配上线检查项 |
+| [演示指南与操作流][doc-demo] | 端到端故障恢复与 CLI 演练步骤及脱敏终端回放 |
 
 ## 贡献
 
@@ -597,3 +609,7 @@ sequenceDiagram
 [doc-hardening-plan]: docs/plans/2026-11-27-002-feat-resource-ticket-hardening-plan.md
 [doc-mvp-report]: docs/validation/2026-11-27-resource-ticket-mvp-test-report.md
 [doc-hardening-report]: docs/validation/2026-11-27-resource-ticket-hardening-test-report.md
+[doc-prod-report]: docs/validation/2026-11-28-production-readiness-test-report.md
+[doc-metrics-report]: docs/validation/2026-12-01-engineering-metrics-report.md
+[doc-checklist]: docs/operations/pre-launch-checklist.md
+[doc-demo]: docs/deliverables/demo-walkthrough.md

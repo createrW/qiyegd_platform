@@ -624,3 +624,17 @@
     - 原因：dev 容器带有 CI 没有的环境变量与被忽略的本机文件。上面前端 lint 解析方式的问题，就是全新容器里的运行发现的。
   - `fe:check` 的自有目录 lint 加了 `--max-warnings 0`。
   - gitleaks 的允许清单用规则级写法，原因见上。
+
+---
+
+## 16. U15 上线前清单补齐与工程化交付后继验证（2026-12-01）
+
+- **U15 状态**：已补齐上线前检查表 [docs/operations/pre-launch-checklist.md](../operations/pre-launch-checklist.md)，并在后继工程化交付分支 `feat/engineering-delivery` 上完成了安全加固、多并发基准实测、独立生产容器与备份恢复演练。
+- **审计基线与 OOM 修复**：针对 Dev 容器中 `pnpm audit` 触发 `pnpm@9.1.0` OOM 的问题，已在 [scripts/checks/audit-baseline.sh](../../scripts/checks/audit-baseline.sh) 中固定 `NPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false` 保持使用 `pnpm@10.34.9`；[scripts/checks/baselines/be-audit.txt](../../scripts/checks/baselines/be-audit.txt) 已更新记录上游新增的 2 条 CVE 基线说明。
+- **全量交付证据**：
+  - 门禁报告：[docs/governance/reports/phase5-gate.md](../governance/reports/phase5-gate.md)（12/12 项门禁通过）
+  - 生产容器与恢复演练：[docs/governance/reports/phase7-prod-recovery.md](../governance/reports/phase7-prod-recovery.md)
+  - 工程化基准实测：[docs/validation/2026-12-01-engineering-metrics-report.md](./2026-12-01-engineering-metrics-report.md)
+  - 8 张真实环境截图已基于当前代码刷新至 `docs/assets/readme/*.png`。
+- **AE12（GitHub Actions 实跑）**：将随 `feat/engineering-delivery` 推送与合入 `main` 在远端 GitHub Actions 中实跑确认。
+

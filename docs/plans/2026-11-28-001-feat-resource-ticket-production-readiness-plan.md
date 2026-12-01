@@ -2,7 +2,7 @@
 title: 资源工单 MVP 生产标准补齐（后继计划 003） - Plan
 type: feat
 date: 2026-11-28
-status: active
+status: completed
 artifact_contract: spec-unified-plan/v1
 artifact_readiness: implementation-ready
 product_contract_source: spec-plan-bootstrap

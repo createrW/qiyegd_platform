@@ -23,6 +23,7 @@ FROM base AS builder
 COPY package.json pnpm-lock.yaml .npmrc ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY nest-cli.json tsconfig.json tsconfig.build.json ./
+COPY types ./types
 COPY src ./src
 RUN pnpm build
 
@@ -45,6 +46,7 @@ RUN mkdir -p /app/logs /app/public \
 COPY --chown=node:node --from=prod-deps /app/package.json ./package.json
 COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist ./dist
+COPY --chown=node:node deploy/sql/nest_admin.sql ./deploy/sql/nest_admin.sql
 
 USER node
 EXPOSE 7001
