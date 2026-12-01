@@ -1,6 +1,6 @@
 import net from 'node:net'
 
-import { BeforeApplicationShutdown, Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
 
 import { MOCK_CLOUD_INSTANCES_PATH, MOCK_CLOUD_TOKEN_HEADER } from '~/modules/mock-cloud/mock-cloud.constants'
@@ -56,7 +56,7 @@ export interface ProvisionedInstance {
 
 /** 开通接口的抽象，测试中可替换为可控的替身 */
 export abstract class CloudProvider {
-  abstract createInstance(request: ProvisionRequest): Promise<ProvisionedInstance>
+  abstract createInstance(request: ProvisionRequest, signal?: AbortSignal): Promise<ProvisionedInstance>
 }
 
 function hasControlChars(input: string): boolean {
@@ -205,23 +205,25 @@ export interface PostProvisionOptions {
   request: ProvisionRequest
   headers?: Record<string, string>
   timeoutMs: number
-  shutdownSignal: AbortSignal
+  shutdownSignal?: AbortSignal
   knownSecrets?: string[]
   onSsrfBlocked?: () => void
   extraConfig?: Omit<AxiosRequestConfig, 'headers' | 'signal' | 'timeout' | 'maxRedirects' | 'maxContentLength' | 'maxBodyLength' | 'validateStatus'>
 }
 
 /**
- * 统一执行开通 POST 请求：墙钟级 AbortController 超时、停机取消联动、禁止重定向、响应体上限与响应结构校验。
+ * 统一执行开通 POST 请求：墙钟级 AbortController 超时、可选外部取消信号联动、禁止重定向、响应体上限与响应结构校验。
  */
 export async function postProvisionWithBounds(options: PostProvisionOptions): Promise<ProvisionedInstance> {
   const { http, url, request, headers, timeoutMs, shutdownSignal, knownSecrets = [], onSsrfBlocked, extraConfig } = options
   const controller = new AbortController()
-  const onShutdown = () => controller.abort(new Error('Application shutting down'))
-  if (shutdownSignal.aborted)
-    controller.abort(new Error('Application shutting down'))
-  else
-    shutdownSignal.addEventListener('abort', onShutdown, { once: true })
+  const onShutdown = () => controller.abort(new Error('Provider request aborted'))
+  if (shutdownSignal) {
+    if (shutdownSignal.aborted)
+      controller.abort(new Error('Provider request aborted'))
+    else
+      shutdownSignal.addEventListener('abort', onShutdown, { once: true })
+  }
 
   const timer = setTimeout(() => controller.abort(new Error('Wall timeout exceeded')), timeoutMs)
 
@@ -256,7 +258,7 @@ export async function postProvisionWithBounds(options: PostProvisionOptions): Pr
   }
   finally {
     clearTimeout(timer)
-    shutdownSignal.removeEventListener('abort', onShutdown)
+    shutdownSignal?.removeEventListener('abort', onShutdown)
   }
 
   const { status, data } = response
@@ -280,9 +282,8 @@ export async function postProvisionWithBounds(options: PostProvisionOptions): Pr
 
 /** 调用模拟云接口（隔离环境内为 http://api:7001）；HTTP 超时取 RES_PROVIDER_TIMEOUT_MS（默认 5000ms） */
 @Injectable()
-export class CloudProviderClient extends CloudProvider implements BeforeApplicationShutdown {
+export class CloudProviderClient extends CloudProvider {
   private readonly http: AxiosInstance
-  private readonly shutdownController = new AbortController()
 
   constructor(@Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig) {
     super()
@@ -296,18 +297,14 @@ export class CloudProviderClient extends CloudProvider implements BeforeApplicat
     })
   }
 
-  beforeApplicationShutdown(): void {
-    this.shutdownController.abort(new Error('Application shutting down'))
-  }
-
-  async createInstance(request: ProvisionRequest): Promise<ProvisionedInstance> {
+  async createInstance(request: ProvisionRequest, signal?: AbortSignal): Promise<ProvisionedInstance> {
     return postProvisionWithBounds({
       http: this.http,
       url: MOCK_CLOUD_INSTANCES_PATH,
       request,
       headers: { [MOCK_CLOUD_TOKEN_HEADER]: this.config.mockCloud.token },
       timeoutMs: this.config.providerTimeoutMs,
-      shutdownSignal: this.shutdownController.signal,
+      shutdownSignal: signal,
       knownSecrets: this.config.mockCloud.token ? [this.config.mockCloud.token] : [],
     })
   }

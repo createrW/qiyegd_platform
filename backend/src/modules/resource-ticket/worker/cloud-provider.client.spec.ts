@@ -89,7 +89,7 @@ describe('开通接口的错误分类（计划 003 KTD4）', () => {
     expect(error.message).toContain('Bearer [REDACTED]')
   })
 
-  it('beforeApplicationShutdown 触发停机取消信号并归类为 PROVIDER_TIMEOUT', async () => {
+  it('外部 AbortSignal 触发取消信号并归类为 PROVIDER_TIMEOUT', async () => {
     const post = jest.fn((_url: string, _body: unknown, config?: { signal?: AbortSignal }) => {
       return new Promise((_resolve, reject) => {
         config?.signal?.addEventListener('abort', () => {
@@ -99,8 +99,9 @@ describe('开通接口的错误分类（计划 003 KTD4）', () => {
     })
     jest.spyOn(axios, 'create').mockReturnValue({ post } as unknown as AxiosInstance)
     const client = new CloudProviderClient(loadResTicketConfig({}))
-    const pending = client.createInstance(request)
-    client.beforeApplicationShutdown()
+    const controller = new AbortController()
+    const pending = client.createInstance(request, controller.signal)
+    controller.abort()
 
     const caught = await pending.then(() => null, (err: unknown) => err)
     expect(caught).toBeInstanceOf(ProviderError)

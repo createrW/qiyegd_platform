@@ -103,7 +103,7 @@ describe('外部 Provider、并发与配额配置（Phase 2）', () => {
   it('默认值正确且满足时序不变量', () => {
     const cfg = loadResTicketConfig({})
     expect(cfg.providerDriver).toBe('mock')
-    expect(cfg.workerConcurrency).toBe(2)
+    expect(cfg.workerConcurrency).toBe(4)
     expect(cfg.maxPendingPerUser).toBe(50)
     expect(cfg.maxConfigErrorCredits).toBe(3)
     expect(cfg.httpProvider).toEqual({

@@ -1,7 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 
-import { BeforeApplicationShutdown, Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common'
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common'
 import axios, { AxiosInstance } from 'axios'
 
 import { ResMetricsService } from '../observability/res-metrics.service'
@@ -28,16 +28,16 @@ function joinProviderUrl(baseUrl: string, createPath: string): string {
  * 外部 HTTP Provider 驱动（Phase 2）：
  * - 构造期即解析/解密凭据（fail-fast，支持 AES-GCM 密文与密钥轮换）；
  * - 每次请求通过 validateProviderUrl 与 createSsrfHttpAgents（keepAlive: false + createSsrfLookup）防护 SSRF 与 DNS Rebinding；
- * - 强制墙钟级 AbortController 超时与停机取消联动，严禁跟随重定向与超长响应体，日志与异常绝不泄漏明文 token。
+ * - 强制墙钟级 AbortController 超时与外部取消信号联动，严禁跟随重定向与超长响应体，日志与异常绝不泄漏明文 token；
+ * - 收到 SIGTERM 优雅退出时不提前强断进行中的正常调用，由 Bull 与 providerTimeoutMs 协同排空。
  */
 @Injectable()
-export class HttpCloudProviderClient extends CloudProvider implements BeforeApplicationShutdown, OnModuleDestroy {
+export class HttpCloudProviderClient extends CloudProvider implements OnModuleDestroy {
   private readonly http: AxiosInstance
   private readonly token: string
   private readonly targetUrl: string
   private readonly ssrfOptions: SsrfPolicyOptions
   private readonly agents: { httpAgent: http.Agent, httpsAgent: https.Agent }
-  private readonly shutdownController = new AbortController()
 
   constructor(
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
@@ -62,17 +62,12 @@ export class HttpCloudProviderClient extends CloudProvider implements BeforeAppl
     })
   }
 
-  beforeApplicationShutdown(): void {
-    this.shutdownController.abort(new Error('Application shutting down'))
-  }
-
   onModuleDestroy(): void {
-    this.shutdownController.abort(new Error('Module destroyed'))
     this.agents.httpAgent.destroy()
     this.agents.httpsAgent.destroy()
   }
 
-  async createInstance(request: ProvisionRequest): Promise<ProvisionedInstance> {
+  async createInstance(request: ProvisionRequest, signal?: AbortSignal): Promise<ProvisionedInstance> {
     try {
       validateProviderUrl(this.targetUrl, this.ssrfOptions)
     }
@@ -93,7 +88,7 @@ export class HttpCloudProviderClient extends CloudProvider implements BeforeAppl
         Connection: 'close',
       },
       timeoutMs: this.config.providerTimeoutMs,
-      shutdownSignal: this.shutdownController.signal,
+      shutdownSignal: signal,
       knownSecrets: [this.token],
       onSsrfBlocked: () => this.metrics?.recordSsrfBlocked(),
     })

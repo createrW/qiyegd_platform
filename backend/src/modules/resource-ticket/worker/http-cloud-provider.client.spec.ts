@@ -117,20 +117,21 @@ describe('外部 HttpCloudProviderClient（真实本地 HTTP 服务器）', () =
       expect(socketClosed).toBe(true)
     })
 
-    it('停机钩子 beforeApplicationShutdown 触发取消信号并立即归类为 PROVIDER_TIMEOUT', async () => {
+    it('外部 AbortSignal 触发取消信号后立即中止底层请求并归类为 PROVIDER_TIMEOUT', async () => {
       const srv = await startLocalServer((_req, _res) => {
         // 故意挂起不答复
       })
       activeServers.push(srv)
 
       const client = trackClient(new HttpCloudProviderClient(httpConfig(srv.url, { providerTimeoutMs: 5000 })))
-      const pending = client.createInstance(SAMPLE_REQUEST)
+      const abortController = new AbortController()
+      const pending = client.createInstance(SAMPLE_REQUEST, abortController.signal)
       await new Promise(resolve => setTimeout(resolve, 50))
 
-      const shutdownAt = Date.now()
-      client.beforeApplicationShutdown()
+      const abortAt = Date.now()
+      abortController.abort()
       const caught = await pending.then(() => null, err => err)
-      const elapsed = Date.now() - shutdownAt
+      const elapsed = Date.now() - abortAt
 
       expect(caught).toBeInstanceOf(ProviderError)
       expect((caught as ProviderError).code).toBe(ProviderErrorCode.TIMEOUT)

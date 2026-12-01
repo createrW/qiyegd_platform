@@ -43,7 +43,7 @@ export const WORKER_SNAPSHOT_KEY_PREFIX = 'res:worker:snapshot:'
 export const WORKER_ID = Symbol('RES_WORKER_ID')
 
 /** 单个 worker 默认并行处理的开通 job 数 */
-export const DEFAULT_WORKER_CONCURRENCY = 2
+export const DEFAULT_WORKER_CONCURRENCY = 4
 
 const rawWorkerConcurrency = Number(process.env.RES_WORKER_CONCURRENCY)
 
