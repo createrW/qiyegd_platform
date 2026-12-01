@@ -187,6 +187,15 @@ export const ROUTE_TABLE: RouteSpec[] = [
     expect: { anonymous: 'unauthenticated', employee: 'no-permission', manager: 'forbidden', auditor: 'ok', admin: 'ok' },
   },
   {
+    key: 'ops-metrics',
+    method: 'GET',
+    path: 'res/ops/metrics',
+    source: 'controller',
+    access: perm('res:ticket:track'),
+    fixture: 'none',
+    expect: { anonymous: 'unauthenticated', employee: 'no-permission', manager: 'forbidden', auditor: 'ok', admin: 'ok' },
+  },
+  {
     key: 'mock-cloud-instances',
     method: 'POST',
     path: 'mock-cloud/v1/instances',

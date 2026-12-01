@@ -2,6 +2,7 @@ import { Inject, Module, OnModuleInit } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 
 import { RES_TICKET_ENTITIES } from './entities'
+import { ResMetricsInterceptor, ResMetricsService } from './observability/res-metrics.service'
 import { OpsSummaryService } from './ops/ops-summary.service'
 import { OpsController } from './ops/ops.controller'
 import { ProbeModule } from './ops/probe.module'
@@ -21,6 +22,8 @@ import { TicketController } from './ticket.controller'
   imports: [TypeOrmModule.forFeature(RES_TICKET_ENTITIES), ProvisionQueueModule, ProbeModule],
   controllers: [TicketController, OpsController],
   providers: [
+    ResMetricsService,
+    ResMetricsInterceptor,
     TicketActorService,
     TicketQueryService,
     TicketCommandService,
@@ -29,7 +32,7 @@ import { TicketController } from './ticket.controller'
     WorkerStatusService,
     OpsSummaryService,
   ],
-  exports: [TicketActorService, TicketQueryService, TicketEventService],
+  exports: [TicketActorService, TicketQueryService, TicketEventService, ResMetricsService],
 })
 export class ResourceTicketModule implements OnModuleInit {
   constructor(@Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig) {}

@@ -1,4 +1,4 @@
-import { BeforeApplicationShutdown, Inject, Injectable, OnApplicationBootstrap } from '@nestjs/common'
+import { BeforeApplicationShutdown, Inject, Injectable, OnApplicationBootstrap, Optional } from '@nestjs/common'
 import { SchedulerRegistry } from '@nestjs/schedule'
 import { InjectEntityManager } from '@nestjs/typeorm'
 import { EntityManager } from 'typeorm'
@@ -10,6 +10,7 @@ import { TicketAttemptEntity } from '../entities/ticket-attempt.entity'
 import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
 import { TicketEntity } from '../entities/ticket.entity'
 import { errorClassOf, ResLog } from '../observability/res-log'
+import { ResMetricsService } from '../observability/res-metrics.service'
 import { isLiveJobState, ProvisionQueueService } from '../queue/provision-queue.service'
 import { RedisOpError } from '../queue/redis-timeout'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
@@ -99,6 +100,7 @@ export class ProvisionReconcilerService implements OnApplicationBootstrap, Befor
     private readonly queue: ProvisionQueueService,
     private readonly scheduler: SchedulerRegistry,
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
+    @Optional() private readonly metrics?: ResMetricsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -353,6 +355,7 @@ export class ProvisionReconcilerService implements OnApplicationBootstrap, Befor
     this.lastScan = stats
     if (!stats.aborted)
       this.lastSuccessfulScan = stats
+    this.metrics?.recordReconcileScan()
     const fields = {
       scanned: stats.scanned,
       healthy: stats.healthy,

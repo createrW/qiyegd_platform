@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common'
 
-import { DEFAULT_PROVISION_QUEUE_PREFIX } from './resource-ticket.constants'
+import { DEFAULT_PROVISION_QUEUE_PREFIX, DEFAULT_WORKER_CONCURRENCY } from './resource-ticket.constants'
+import { decryptCredential, parseMasterKeys } from './security/credential-vault'
+import { validateProviderUrl } from './security/ssrf-guard'
 
 /**
  * 资源工单运行参数（计划“关键参数与不变量”）。每次调用时读取环境变量，便于测试覆盖。
@@ -10,6 +12,18 @@ export const RES_TICKET_CONFIG = Symbol('RES_TICKET_CONFIG')
 
 /** 环境变量来源（默认 process.env），测试中可传入普通对象 */
 export type EnvSource = Record<string, string | undefined>
+
+export type ProviderDriver = 'mock' | 'http'
+
+export interface HttpProviderConfig {
+  baseUrl: string
+  createPath: string
+  token: string
+  tokenEnc: string
+  masterKeys: string
+  allowHttp: boolean
+  allowPrivateCidrs: string[]
+}
 
 export interface ResTicketConfig {
   /** 总轮次上限（首轮 + 手动重试轮次） */
@@ -48,6 +62,16 @@ export interface ResTicketConfig {
   workerStartupTimeoutMs: number
   /** 关闭时等待进行中的对账扫描结束的上限（计划 003 KTD13） */
   reconcileShutdownWaitMs: number
+  /** 开通驱动类型：mock（模拟云）或 http（外部 HTTP Provider） */
+  providerDriver: ProviderDriver
+  /** 外部 HTTP Provider 配置 */
+  httpProvider: HttpProviderConfig
+  /** worker 并行处理的开通 job 数 */
+  workerConcurrency: number
+  /** 单用户同时允许处于待审批状态的工单上限 */
+  maxPendingPerUser: number
+  /** 单张工单因配置类错误（PROVIDER_CONFIG）最多返还的轮次额度上限 */
+  maxConfigErrorCredits: number
   mockCloud: {
     enabled: boolean
     token: string
@@ -69,6 +93,30 @@ function intEnv(env: EnvSource, key: string, fallback: number): number {
 function boolEnv(env: EnvSource, key: string): boolean {
   const raw = (env[key] ?? '').trim().replace(/^["']|["']$/g, '').toLowerCase()
   return raw === 'true' || raw === '1'
+}
+
+function listEnv(env: EnvSource, key: string): string[] {
+  const raw = (env[key] ?? '').trim()
+  if (raw === '')
+    return []
+  return raw.split(',').map(item => item.trim()).filter(Boolean)
+}
+
+function pathEnv(env: EnvSource, key: string, fallback: string): string {
+  const raw = (env[key] ?? '').trim()
+  if (raw === '')
+    return fallback
+  return raw.startsWith('/') ? raw : `/${raw}`
+}
+
+function providerDriverEnv(env: EnvSource): ProviderDriver {
+  const raw = (env.RES_PROVIDER_DRIVER ?? '').trim()
+  if (raw === '')
+    return 'mock'
+  const normalized = raw.toLowerCase()
+  if (normalized === 'mock' || normalized === 'http')
+    return normalized
+  throw new Error(`[resource-ticket] 环境变量 RES_PROVIDER_DRIVER 必须是 mock 或 http，当前为 ${raw}`)
 }
 
 export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConfig {
@@ -95,6 +143,19 @@ export function loadResTicketConfig(env: EnvSource = process.env): ResTicketConf
     heartbeatFile: (env.RES_WORKER_HEARTBEAT_FILE ?? '/tmp/res-worker-heartbeat').trim(),
     workerStartupTimeoutMs: intEnv(env, 'RES_WORKER_STARTUP_TIMEOUT_MS', 60_000),
     reconcileShutdownWaitMs: 10_000,
+    providerDriver: providerDriverEnv(env),
+    httpProvider: {
+      baseUrl: (env.RES_PROVIDER_BASE_URL ?? '').trim().replace(/\/+$/, ''),
+      createPath: pathEnv(env, 'RES_PROVIDER_CREATE_PATH', '/v1/instances'),
+      token: (env.RES_PROVIDER_TOKEN ?? '').trim(),
+      tokenEnc: (env.RES_PROVIDER_TOKEN_ENC ?? '').trim(),
+      masterKeys: (env.RES_MASTER_KEYS ?? '').trim(),
+      allowHttp: boolEnv(env, 'RES_PROVIDER_ALLOW_HTTP'),
+      allowPrivateCidrs: listEnv(env, 'RES_PROVIDER_ALLOW_PRIVATE_CIDRS'),
+    },
+    workerConcurrency: intEnv(env, 'RES_WORKER_CONCURRENCY', DEFAULT_WORKER_CONCURRENCY),
+    maxPendingPerUser: intEnv(env, 'RES_MAX_PENDING_PER_USER', 50),
+    maxConfigErrorCredits: intEnv(env, 'RES_MAX_CONFIG_ERROR_CREDITS', 3),
     mockCloud: {
       enabled: boolEnv(env, 'MOCK_CLOUD_ENABLED'),
       token: (env.MOCK_CLOUD_TOKEN ?? '').trim(),
@@ -121,7 +182,14 @@ export function timingViolations(cfg: ResTicketConfig): string[] {
   if (!(cfg.reconcileMinAgeMs > cfg.queueLockMs))
     violations.push(`对账最小年龄 ${cfg.reconcileMinAgeMs}ms 必须大于 lockDuration ${cfg.queueLockMs}ms`)
   // 计划 003 KTD8 的两个上限与 KTD6 的到期提醒天数：0 或负数会让候选永远为空、补投立即失败或提醒失效，测试覆盖值也要经过这里
-  for (const [name, value] of [['对账失败上限 reconcileFailureLimit', cfg.reconcileFailureLimit], ['补投上限 requeueLimit', cfg.requeueLimit], ['到期提醒天数 expiryWarningDays', cfg.expiryWarningDays]] as const) {
+  for (const [name, value] of [
+    ['对账失败上限 reconcileFailureLimit', cfg.reconcileFailureLimit],
+    ['补投上限 requeueLimit', cfg.requeueLimit],
+    ['到期提醒天数 expiryWarningDays', cfg.expiryWarningDays],
+    ['worker 并发度 workerConcurrency', cfg.workerConcurrency],
+    ['单用户待审上限 maxPendingPerUser', cfg.maxPendingPerUser],
+    ['配置错误返还上限 maxConfigErrorCredits', cfg.maxConfigErrorCredits],
+  ] as const) {
     if (!Number.isInteger(value) || value <= 0)
       violations.push(`${name} 必须是正整数，当前为 ${value}`)
   }
@@ -132,6 +200,37 @@ export function assertTimingInvariants(cfg: ResTicketConfig): void {
   const violations = timingViolations(cfg)
   if (violations.length > 0)
     throw new Error(`[resource-ticket] 参数不满足时序不变量，拒绝启动：\n- ${violations.join('\n- ')}`)
+}
+
+/**
+ * 解析外部 HTTP Provider 凭据：优先使用 RES_PROVIDER_TOKEN_ENC（AES-GCM 密文），
+ * 否则回退至非空 RES_PROVIDER_TOKEN。失败或为空时 fail-fast 抛错且不泄露明文密钥。
+ */
+export function resolveHttpProviderToken(http: HttpProviderConfig): string {
+  if (http.tokenEnc !== '') {
+    const keys = parseMasterKeys(http.masterKeys)
+    const token = decryptCredential(http.tokenEnc, keys).trim()
+    if (token === '')
+      throw new Error('[resource-ticket] RES_PROVIDER_TOKEN_ENC 解密结果为空，拒绝启动')
+    return token
+  }
+  if (http.token !== '')
+    return http.token
+  throw new Error('[resource-ticket] RES_PROVIDER_DRIVER=http 时必须提供 RES_PROVIDER_TOKEN_ENC 或非空 RES_PROVIDER_TOKEN，拒绝启动')
+}
+
+/**
+ * 当 providerDriver === 'http' 时，启动阶段即校验 URL 安全性（含 SSRF 策略）与凭据可解析性。
+ */
+export function assertHttpProviderConfig(cfg: ResTicketConfig): { parsedBaseUrl: URL, token: string } | null {
+  if (cfg.providerDriver !== 'http')
+    return null
+  const parsedBaseUrl = validateProviderUrl(cfg.httpProvider.baseUrl, {
+    allowHttp: cfg.httpProvider.allowHttp,
+    allowPrivateCidrs: cfg.httpProvider.allowPrivateCidrs,
+  })
+  const token = resolveHttpProviderToken(cfg.httpProvider)
+  return { parsedBaseUrl, token }
 }
 
 /**

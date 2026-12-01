@@ -1,9 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { Transform, Type } from 'class-transformer'
+import { Transform } from 'class-transformer'
 import { IsEnum, IsInt, IsString, IsUUID, Length, Max, Min } from 'class-validator'
 
 import { InstanceSpec, OsImage } from '../domain/ticket-status'
-import { trimString } from './transforms'
+import { toStrictInt, trimString } from './transforms'
 
 /** 申请内容（白名单）。状态、部门、申请人等受保护字段不在 DTO 中，由服务端决定 */
 export class TicketContentDto {
@@ -16,7 +16,7 @@ export class TicketContentDto {
   osImage: OsImage
 
   @ApiProperty({ minimum: 1, maximum: 90, description: '使用天数（仅记录）' })
-  @Type(() => Number)
+  @Transform(toStrictInt)
   @IsInt({ message: '使用天数必须是整数' })
   @Min(1, { message: '使用天数需在 1～90 天之间' })
   @Max(90, { message: '使用天数需在 1～90 天之间' })

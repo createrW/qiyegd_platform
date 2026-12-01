@@ -1,10 +1,11 @@
 import { ApiProperty, IntersectionType } from '@nestjs/swagger'
-import { Type } from 'class-transformer'
-import { IsDateString, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator'
+import { Transform } from 'class-transformer'
+import { IsDateString, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min, Validate } from 'class-validator'
 
 import { PagerDto } from '~/common/dto/pager.dto'
 
 import { TicketStatus } from '../domain/ticket-status'
+import { SubmittedRangeConstraint, toStrictInt } from './transforms'
 
 /** 追踪列表与导出共用的筛选条件（U4，同一份定义） */
 export class TicketFilterDto {
@@ -27,11 +28,12 @@ export class TicketFilterDto {
   @ApiProperty({ required: false, description: '提交时间止（含），仅日期时包含当天全天' })
   @IsOptional()
   @IsDateString()
+  @Validate(SubmittedRangeConstraint)
   submittedTo?: string
 
   @ApiProperty({ required: false, description: '申请人部门 id（仅全部范围的调用者生效）' })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(toStrictInt)
   @IsInt()
   @Min(1)
   deptId?: number

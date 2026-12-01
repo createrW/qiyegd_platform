@@ -63,4 +63,58 @@ describe('开通接口的错误分类（计划 003 KTD4）', () => {
     const instance = await clientWith({ status: 200, data: { instanceId: 'i-0123456789abcdef', privateIp: '10.0.0.8', existing: true } }).createInstance(request)
     expect(instance).toEqual({ instanceId: 'i-0123456789abcdef', privateIp: '10.0.0.8', existing: true })
   })
+
+  it('错误码 ERR_CANCELED 归类为 PROVIDER_TIMEOUT，而非 PROVIDER_UNAVAILABLE', async () => {
+    const error = await classify({ error: axiosError('ERR_CANCELED') })
+    expect(error.code).toBe('PROVIDER_TIMEOUT')
+    expect(error.retryable).toBe(true)
+  })
+
+  it('3xx 重定向响应归类为 PROVIDER_REJECTED，不跟随重定向', async () => {
+    const error = await classify({ status: 302 })
+    expect(error.code).toBe('PROVIDER_REJECTED')
+    expect(error.httpStatus).toBe(302)
+  })
+
+  it('422 嵌套对象与字符串数组安全序列化，不输出 [object Object] 且剥离 Bearer token', async () => {
+    const error = await classify({
+      status: 422,
+      data: {
+        message: ['spec invalid', { field: 'osImage', reason: 'unsupported Bearer secret-jwt-token' }],
+      },
+    })
+    expect(error.code).toBe('PROVIDER_CONFIG')
+    expect(error.message).not.toContain('[object Object]')
+    expect(error.message).not.toContain('secret-jwt-token')
+    expect(error.message).toContain('Bearer [REDACTED]')
+  })
+
+  it('beforeApplicationShutdown 触发停机取消信号并归类为 PROVIDER_TIMEOUT', async () => {
+    const post = jest.fn((_url: string, _body: unknown, config?: { signal?: AbortSignal }) => {
+      return new Promise((_resolve, reject) => {
+        config?.signal?.addEventListener('abort', () => {
+          reject(axiosError('ERR_CANCELED'))
+        })
+      })
+    })
+    jest.spyOn(axios, 'create').mockReturnValue({ post } as unknown as AxiosInstance)
+    const client = new CloudProviderClient(loadResTicketConfig({}))
+    const pending = client.createInstance(request)
+    client.beforeApplicationShutdown()
+
+    const caught = await pending.then(() => null, (err: unknown) => err)
+    expect(caught).toBeInstanceOf(ProviderError)
+    expect((caught as ProviderError).code).toBe('PROVIDER_TIMEOUT')
+  })
+
+  it.each([
+    ['数组响应体', []],
+    ['字符串 HTML', '<html>ok</html>'],
+    ['空白 instanceId', { instanceId: '   ', privateIp: '10.0.0.8' }],
+    ['超长 instanceId', { instanceId: 'i'.repeat(65), privateIp: '10.0.0.8' }],
+    ['非法 privateIp', { instanceId: 'i-123', privateIp: 'not-an-ip' }],
+  ])('2xx 响应体 %s 归类为 PROVIDER_REJECTED', async (_label, data) => {
+    const error = await classify({ status: 200, data })
+    expect(error.code).toBe('PROVIDER_REJECTED')
+  })
 })

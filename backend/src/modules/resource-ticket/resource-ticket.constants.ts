@@ -42,5 +42,12 @@ export const WORKER_SNAPSHOT_KEY_PREFIX = 'res:worker:snapshot:'
 /** worker 进程标识（主机名:pid:启动随机串）的注入令牌；只用于尝试记录与心跳，不作为租约持有者 */
 export const WORKER_ID = Symbol('RES_WORKER_ID')
 
-/** 单个 worker 并行处理的开通 job 数 */
-export const PROVISION_CONCURRENCY = 4
+/** 单个 worker 默认并行处理的开通 job 数 */
+export const DEFAULT_WORKER_CONCURRENCY = 2
+
+const rawWorkerConcurrency = Number(process.env.RES_WORKER_CONCURRENCY)
+
+/** 单个 worker 并行处理的开通 job 数（供 @Process 装饰器使用，合法正整数环境变量优先） */
+export const PROVISION_CONCURRENCY = Number.isInteger(rawWorkerConcurrency) && rawWorkerConcurrency > 0
+  ? rawWorkerConcurrency
+  : DEFAULT_WORKER_CONCURRENCY

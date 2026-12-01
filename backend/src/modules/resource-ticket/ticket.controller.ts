@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Post, Put, Query, Res } from '@nestjs/common'
+import { Body, Controller, Get, Inject, Post, Put, Query, Res, UseInterceptors } from '@nestjs/common'
 import { ApiOperation, ApiTags } from '@nestjs/swagger'
 import { Throttle } from '@nestjs/throttler'
 import { FastifyReply } from 'fastify'
@@ -31,6 +31,7 @@ import { RetryTicketDto } from './dto/retry.dto'
 import { TicketFilterDto, TicketQueryDto } from './dto/ticket-query.dto'
 import { UpdateTicketDto } from './dto/update-ticket.dto'
 import { VersionDto } from './dto/version.dto'
+import { ResMetricsInterceptor } from './observability/res-metrics.service'
 import { RES_TICKET_CONFIG, ResTicketConfig } from './resource-ticket.config'
 import { TicketActorService } from './services/ticket-actor.service'
 import { SubmitResult, TicketCommandService } from './services/ticket-command.service'
@@ -64,6 +65,7 @@ function ticketThrottleLimit(): number {
 
 @ApiTags('Resource - 资源工单')
 @ApiSecurityAuth()
+@UseInterceptors(ResMetricsInterceptor)
 @Throttle({ default: { limit: ticketThrottleLimit, ttl: 60_000 } })
 @Controller('res/tickets')
 export class TicketController {
@@ -140,6 +142,7 @@ export class TicketController {
     const file = await this.exports.export(await this.actors.resolve(user), dto)
     reply.header('Content-Type', 'text/csv; charset=utf-8')
     reply.header('Content-Disposition', `attachment; filename="${file.filename}"`)
+    reply.header('X-Content-Type-Options', 'nosniff')
     return file.content
   }
 

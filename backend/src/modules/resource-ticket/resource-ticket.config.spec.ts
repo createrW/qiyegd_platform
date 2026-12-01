@@ -1,4 +1,13 @@
-import { assertMockCloudConfig, loadResTicketConfig, timingViolations } from './resource-ticket.config'
+import { randomBytes } from 'node:crypto'
+
+import {
+  assertHttpProviderConfig,
+  assertMockCloudConfig,
+  loadResTicketConfig,
+  timingViolations,
+} from './resource-ticket.config'
+import { encryptCredential } from './security/credential-vault'
+import { SsrfBlockedError } from './security/ssrf-guard'
 
 describe('资源工单运行参数', () => {
   describe('等待上限 RES_REDIS_OP_TIMEOUT_MS（计划 002 KTD3）', () => {
@@ -87,5 +96,94 @@ describe('模拟云生产环境禁开（计划 002 KTD1）', () => {
     const shortToken = loadResTicketConfig({ MOCK_CLOUD_ENABLED: 'true', MOCK_CLOUD_TOKEN: 'too-short' })
 
     expect(() => assertMockCloudConfig(shortToken, { NODE_ENV: 'development' })).toThrow('MOCK_CLOUD_TOKEN 缺失或短于 32 位')
+  })
+})
+
+describe('外部 Provider、并发与配额配置（Phase 2）', () => {
+  it('默认值正确且满足时序不变量', () => {
+    const cfg = loadResTicketConfig({})
+    expect(cfg.providerDriver).toBe('mock')
+    expect(cfg.workerConcurrency).toBe(2)
+    expect(cfg.maxPendingPerUser).toBe(50)
+    expect(cfg.maxConfigErrorCredits).toBe(3)
+    expect(cfg.httpProvider).toEqual({
+      baseUrl: '',
+      createPath: '/v1/instances',
+      token: '',
+      tokenEnc: '',
+      masterKeys: '',
+      allowHttp: false,
+      allowPrivateCidrs: [],
+    })
+    expect(timingViolations(cfg)).toEqual([])
+  })
+
+  it('环境变量 RES_PROVIDER_DRIVER 只接受 mock 或 http，非法值 fail-fast 抛错', () => {
+    expect(loadResTicketConfig({ RES_PROVIDER_DRIVER: 'http' }).providerDriver).toBe('http')
+    expect(loadResTicketConfig({ RES_PROVIDER_DRIVER: 'MOCK' }).providerDriver).toBe('mock')
+    expect(() => loadResTicketConfig({ RES_PROVIDER_DRIVER: 'grpc' })).toThrow('RES_PROVIDER_DRIVER 必须是 mock 或 http')
+  })
+
+  it.each([
+    'RES_WORKER_CONCURRENCY',
+    'RES_MAX_PENDING_PER_USER',
+    'RES_MAX_CONFIG_ERROR_CREDITS',
+  ])('%s 非正整数时读取配置即 fail-fast 抛错', (key) => {
+    expect(() => loadResTicketConfig({ [key]: '0' })).toThrow(`${key} 必须是正整数`)
+    expect(() => loadResTicketConfig({ [key]: '-3' })).toThrow(`${key} 必须是正整数`)
+    expect(() => loadResTicketConfig({ [key]: '1.5' })).toThrow(`${key} 必须是正整数`)
+    expect(() => loadResTicketConfig({ [key]: 'abc' })).toThrow(`${key} 必须是正整数`)
+  })
+
+  it('正确解析 httpProvider 路径、CIDR 白名单与布尔开关', () => {
+    const cfg = loadResTicketConfig({
+      RES_PROVIDER_DRIVER: 'http',
+      RES_PROVIDER_BASE_URL: 'https://cloud.example.com/api///',
+      RES_PROVIDER_CREATE_PATH: 'v2/vms',
+      RES_PROVIDER_ALLOW_HTTP: 'true',
+      RES_PROVIDER_ALLOW_PRIVATE_CIDRS: '127.0.0.0/8, 10.0.0.0/8',
+    })
+    expect(cfg.httpProvider.baseUrl).toBe('https://cloud.example.com/api')
+    expect(cfg.httpProvider.createPath).toBe('/v2/vms')
+    expect(cfg.httpProvider.allowHttp).toBe(true)
+    expect(cfg.httpProvider.allowPrivateCidrs).toEqual(['127.0.0.0/8', '10.0.0.0/8'])
+  })
+
+  it('providerDriver=mock 时 assertHttpProviderConfig 不校验外部 URL 与凭据', () => {
+    expect(assertHttpProviderConfig(loadResTicketConfig({}))).toBeNull()
+  })
+
+  it('providerDriver=http 时校验 URL 安全性与凭据（支持明文与 AES-GCM 密文）', () => {
+    expect(() => assertHttpProviderConfig(loadResTicketConfig({
+      RES_PROVIDER_DRIVER: 'http',
+      RES_PROVIDER_BASE_URL: 'http://169.254.169.254',
+      RES_PROVIDER_ALLOW_HTTP: 'true',
+      RES_PROVIDER_TOKEN: 'secret-token',
+    }))).toThrow(SsrfBlockedError)
+
+    expect(() => assertHttpProviderConfig(loadResTicketConfig({
+      RES_PROVIDER_DRIVER: 'http',
+      RES_PROVIDER_BASE_URL: 'https://cloud.example.com',
+    }))).toThrow('必须提供 RES_PROVIDER_TOKEN_ENC 或非空 RES_PROVIDER_TOKEN')
+
+    const keyB64 = randomBytes(32).toString('base64')
+    const keys = new Map([['k1', Buffer.from(keyB64, 'base64')]])
+    const enc = encryptCredential('bearer-token-xyz', 'k1', keys)
+
+    const resolved = assertHttpProviderConfig(loadResTicketConfig({
+      RES_PROVIDER_DRIVER: 'http',
+      RES_PROVIDER_BASE_URL: 'https://cloud.example.com',
+      RES_PROVIDER_TOKEN_ENC: enc,
+      RES_MASTER_KEYS: `k1:${keyB64}`,
+    }))
+    expect(resolved?.token).toBe('bearer-token-xyz')
+    expect(resolved?.parsedBaseUrl.hostname).toBe('cloud.example.com')
+
+    expect(() => assertHttpProviderConfig(loadResTicketConfig({
+      RES_PROVIDER_DRIVER: 'http',
+      RES_PROVIDER_BASE_URL: 'https://cloud.example.com',
+      RES_PROVIDER_TOKEN_ENC: enc,
+      RES_MASTER_KEYS: `k2:${randomBytes(32).toString('base64')}`,
+    }))).toThrow('kid=k1 不存在或已撤销')
   })
 })

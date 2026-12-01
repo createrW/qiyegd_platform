@@ -1,3 +1,4 @@
+import type { LatencySummary, ProvisionAttemptMetric } from '../observability/res-metrics.service'
 import type { ReconcileScanStats } from '../worker/provision-reconciler.service'
 
 /** 开通队列各状态的 job 数（bull getJobCounts 的子集） */
@@ -6,6 +7,14 @@ export interface QueueDepth {
   active: number
   delayed: number
   failed: number
+}
+
+/** worker 心跳附带的低基数开通与对账指标汇总（可选兼容扩展） */
+export interface WorkerMetricsSummary {
+  provisionAttemptsTotal: ProvisionAttemptMetric[]
+  ssrfBlockedTotal: number
+  reconcileScansTotal: number
+  provisionLatencyMs: LatencySummary
 }
 
 /**
@@ -19,4 +28,6 @@ export interface WorkerSnapshot {
   /** 读取队列计数失败或超时时为 null，心跳照常写入 */
   queue: QueueDepth | null
   reconcile: { last: ReconcileScanStats | null, lastSuccessful: ReconcileScanStats | null }
+  /** 最近开通延迟与计数汇总（可选兼容扩展字段） */
+  metrics?: WorkerMetricsSummary
 }

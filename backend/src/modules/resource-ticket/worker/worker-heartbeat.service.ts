@@ -1,11 +1,12 @@
 import { promises as fs } from 'node:fs'
 
-import { Inject, Injectable, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common'
+import { Inject, Injectable, OnApplicationBootstrap, OnApplicationShutdown, Optional } from '@nestjs/common'
 import Redis from 'ioredis'
 
 import { InjectRedis } from '~/common/decorators/inject-redis.decorator'
 
 import { errorClassOf, ResLog } from '../observability/res-log'
+import { ResMetricsService } from '../observability/res-metrics.service'
 import { QueueDepth, WorkerSnapshot } from '../ops/worker-snapshot'
 import { ProvisionQueueService } from '../queue/provision-queue.service'
 import { withRedisTimeout } from '../queue/redis-timeout'
@@ -47,6 +48,7 @@ export class WorkerHeartbeatService implements OnApplicationBootstrap, OnApplica
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
     private readonly queue: ProvisionQueueService,
     private readonly reconciler: ProvisionReconcilerService,
+    @Optional() private readonly metrics?: ResMetricsService,
   ) {}
 
   get heartbeatKey(): string {
@@ -116,7 +118,15 @@ export class WorkerHeartbeatService implements OnApplicationBootstrap, OnApplica
     catch (error) {
       this.log.warn('heartbeat.queue_counts_failed', { workerId: this.workerId, errorClass: errorClassOf(error) })
     }
-    return { workerId: this.workerId, at: new Date(Number(now)).toISOString(), queue, reconcile: this.reconciler.scanStats() }
+    const base: WorkerSnapshot = {
+      workerId: this.workerId,
+      at: new Date(Number(now)).toISOString(),
+      queue,
+      reconcile: this.reconciler.scanStats(),
+    }
+    if (this.metrics)
+      base.metrics = this.metrics.workerSummary()
+    return base
   }
 
   /** 写文件失败只记日志：心跳仍在 Redis 里生效，只是容器健康检查会把它判为不健康 */

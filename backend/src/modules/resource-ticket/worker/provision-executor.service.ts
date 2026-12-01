@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Optional } from '@nestjs/common'
 import { InjectEntityManager } from '@nestjs/typeorm'
 import { EntityManager } from 'typeorm'
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
@@ -12,6 +12,7 @@ import { TicketAttemptEntity } from '../entities/ticket-attempt.entity'
 import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
 import { TicketEntity } from '../entities/ticket.entity'
 import { ResLog } from '../observability/res-log'
+import { ResMetricsService } from '../observability/res-metrics.service'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionIdempotencyKey, WORKER_ID } from '../resource-ticket.constants'
 import { EventActor, TicketEventService, truncateMessage } from '../services/ticket-event.service'
@@ -75,6 +76,44 @@ interface Claim {
 
 export const INTERRUPTED_ERROR_CODE = 'WORKER_INTERRUPTED'
 
+/** 有界并发闸门：保证单进程执行服务侧同时在途的开通数不超过 config.workerConcurrency */
+class ConcurrencyGate {
+  private active = 0
+  private readonly waiters: (() => void)[] = []
+
+  constructor(private readonly limit: number) {}
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    await this.acquire()
+    try {
+      return await task()
+    }
+    finally {
+      this.release()
+    }
+  }
+
+  private acquire(): Promise<void> {
+    if (this.active < this.limit) {
+      this.active += 1
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve) => {
+      this.waiters.push(() => {
+        this.active += 1
+        resolve()
+      })
+    })
+  }
+
+  private release(): void {
+    this.active = Math.max(0, this.active - 1)
+    const next = this.waiters.shift()
+    if (next)
+      next()
+  }
+}
+
 /**
  * 开通执行（KTD8）：
  * 1. 事务内锁住执行轮次；轮次已终态或工单不在本轮开通中时跳过（重复消息）。
@@ -90,6 +129,7 @@ export const INTERRUPTED_ERROR_CODE = 'WORKER_INTERRUPTED'
 export class ProvisionExecutorService {
   private readonly log = new ResLog(ProvisionExecutorService.name)
   private readonly actor: EventActor
+  private readonly gate: ConcurrencyGate
 
   constructor(
     @InjectEntityManager() private readonly em: EntityManager,
@@ -97,15 +137,23 @@ export class ProvisionExecutorService {
     private readonly provider: CloudProvider,
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
     @Inject(WORKER_ID) private readonly workerId: string,
+    @Optional() private readonly metrics?: ResMetricsService,
   ) {
     this.actor = { type: ActorType.WORKER, name: workerId }
+    this.gate = new ConcurrencyGate(Math.max(1, Math.trunc(config.workerConcurrency || 1)))
   }
 
   async execute(input: ExecuteJobInput): Promise<ExecuteOutcome> {
+    return this.gate.run(() => this.executeInternal(input))
+  }
+
+  private async executeInternal(input: ExecuteJobInput): Promise<ExecuteOutcome> {
     const leaseToken = `${this.workerId}:${randomBytes(6).toString('hex')}`
     const claim = await this.claim(input, leaseToken)
-    if (!claim)
+    if (!claim) {
+      this.metrics?.recordProvisionAttempt('SKIPPED')
       return ExecuteOutcome.SKIPPED
+    }
     this.log.info('attempt.started', {
       ...this.chainFields(claim),
       roundNo: claim.roundNo,
@@ -123,14 +171,18 @@ export class ProvisionExecutorService {
       })
     }
     catch (error) {
+      const durationMs = Date.now() - startedAt
       const failure = error instanceof ProviderError
         ? error
         : new ProviderError(ProviderErrorCode.UNAVAILABLE, String((error as Error)?.message ?? error))
       // 配置类错误重试也不会改变结果（计划 003 KTD4）；bull 不再重试，或本轮失败次数已到上限，也都按最后一次处理
       const final = !failure.retryable || isFinalJobAttempt(input.attemptsMade, input.attempts) || claim.failedAttempts + 1 >= claim.maxAttempts
-      const recorded = await this.recordFailure(claim, failure, final, input, Date.now() - startedAt)
-      if (!recorded)
+      const recorded = await this.recordFailure(claim, failure, final, input, durationMs)
+      if (!recorded) {
+        this.metrics?.recordProvisionAttempt('ABANDONED', failure.code, durationMs)
         return ExecuteOutcome.ABANDONED
+      }
+      this.metrics?.recordProvisionAttempt('FAILED', failure.code, durationMs)
       throw new ProvisionAttemptError(failure.code, failure.message, final, {
         retryable: failure.retryable,
         httpStatus: failure.httpStatus,
@@ -138,8 +190,14 @@ export class ProvisionExecutorService {
       })
     }
 
-    const recorded = await this.recordSuccess(claim, instance, Date.now() - startedAt)
-    return recorded ? ExecuteOutcome.SUCCEEDED : ExecuteOutcome.ABANDONED
+    const durationMs = Date.now() - startedAt
+    const recorded = await this.recordSuccess(claim, instance, durationMs)
+    if (!recorded) {
+      this.metrics?.recordProvisionAttempt('ABANDONED', null, durationMs)
+      return ExecuteOutcome.ABANDONED
+    }
+    this.metrics?.recordProvisionAttempt('SUCCEEDED', null, durationMs)
+    return ExecuteOutcome.SUCCEEDED
   }
 
   private async claim(input: ExecuteJobInput, leaseToken: string): Promise<Claim | null> {
@@ -340,14 +398,27 @@ export class ProvisionExecutorService {
       })
 
       if (final) {
-        // 配置类错误不计入申请人的轮次上限：工单置开通失败的同一条更新里返还一轮额度（计划 003 KTD3/KTD4），
-        // 工单已不在本轮开通中时这条更新影响 0 行，额度也不会被返还
+        const creditLimit = Math.max(1, Math.trunc(this.config.maxConfigErrorCredits))
+        let creditCapped = false
+        if (!failure.retryable) {
+          const lockedTicket = await manager.findOne(TicketEntity, {
+            where: { id: claim.ticketId },
+            select: { id: true, roundCredit: true },
+          })
+          creditCapped = (lockedTicket?.roundCredit ?? 0) >= creditLimit
+        }
+        // 配置类错误不计入申请人的轮次上限，但受 maxConfigErrorCredits 封顶保护防无限刷新；
+        // SQL 条件更新同时保证原子性与状态一致性，工单已不在本轮开通中时影响 0 行。
         const updated = await this.updateTicket(manager, claim, {
           status: TicketStatus.PROVISION_FAILED,
           lastErrorCode: failure.code,
           lastErrorMessage: message,
           finishedAt: now,
-          ...(failure.retryable ? {} : { roundCredit: () => 'round_credit + 1' }),
+          ...(failure.retryable
+            ? {}
+            : {
+                roundCredit: () => `CASE WHEN round_credit < ${creditLimit} THEN round_credit + 1 ELSE round_credit END`,
+              }),
         })
         await this.events.append(manager, {
           ticketId: claim.ticketId,
@@ -364,6 +435,7 @@ export class ProvisionExecutorService {
             errorMessage: message,
             countsTowardLimit: failure.retryable,
             httpStatus: failure.httpStatus ?? null,
+            ...(updated && creditCapped ? { creditCapped: true } : {}),
           },
         })
         return

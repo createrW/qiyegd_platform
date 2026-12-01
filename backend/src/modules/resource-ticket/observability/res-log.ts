@@ -13,6 +13,7 @@ export const RES_LOG_FIXED_FIELDS = ['ticketId', 'executionId', 'attemptNo', 'wo
 const RES_LOG_EXTRA_FIELDS = [
   'aborted',
   'attemptsMade',
+  'creditCapped',
   'deferred',
   'delayMs',
   'errorClass',
@@ -25,6 +26,9 @@ const RES_LOG_EXTRA_FIELDS = [
   'jobId',
   'limit',
   'op',
+  'outcome',
+  'pendingCount',
+  'providerDriver',
   'quarantined',
   'reason',
   'requeueCount',

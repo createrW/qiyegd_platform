@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Optional } from '@nestjs/common'
 import { InjectEntityManager } from '@nestjs/typeorm'
 import { EntityManager } from 'typeorm'
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity'
@@ -29,6 +29,8 @@ import { VersionDto } from '../dto/version.dto'
 import { TicketApprovalEntity } from '../entities/ticket-approval.entity'
 import { TicketExecutionEntity } from '../entities/ticket-execution.entity'
 import { TicketEntity } from '../entities/ticket.entity'
+import { errorClassOf, ResLog } from '../observability/res-log'
+import { ResMetricsService } from '../observability/res-metrics.service'
 import { ProvisionQueueService } from '../queue/provision-queue.service'
 import { RES_TICKET_CONFIG, ResTicketConfig } from '../resource-ticket.config'
 import { provisionJobId } from '../resource-ticket.constants'
@@ -68,7 +70,7 @@ function assertAllowed(decision: Decision): void {
  */
 @Injectable()
 export class TicketCommandService {
-  private readonly logger = new Logger(TicketCommandService.name)
+  private readonly log = new ResLog(TicketCommandService.name)
 
   constructor(
     @InjectEntityManager() private readonly em: EntityManager,
@@ -76,11 +78,30 @@ export class TicketCommandService {
     private readonly events: TicketEventService,
     private readonly provisionQueue: ProvisionQueueService,
     @Inject(RES_TICKET_CONFIG) private readonly config: ResTicketConfig,
+    @Optional() private readonly metrics?: ResMetricsService,
   ) {}
 
   async submit(actor: TicketActor, dto: CreateTicketDto): Promise<SubmitResult> {
     assertAllowed(evaluateSubmit(actor))
     const hash = ticketPayloadHash(dto)
+    // 先查幂等键，确保已有 clientRequestId 的幂等重放不受新建待审批配额拦截
+    const existing = await this.em.findOneBy(TicketEntity, { applicantId: actor.uid, clientRequestId: dto.clientRequestId })
+    if (existing) {
+      if (existing.clientRequestHash !== hash)
+        throw new BusinessException(ErrorEnum.TICKET_IDEMPOTENCY_CONFLICT)
+      return { ticket: toTicketView(existing, actor, this.config.maxRounds), replayed: true }
+    }
+
+    const pendingCount = await this.em.countBy(TicketEntity, {
+      applicantId: actor.uid,
+      status: TicketStatus.PENDING_APPROVAL,
+    })
+    if (pendingCount >= this.config.maxPendingPerUser) {
+      this.metrics?.recordQuotaRejected()
+      this.log.warn('ticket.quota_rejected', { reason: 'max_pending_per_user', pendingCount, limit: this.config.maxPendingPerUser })
+      throw new BusinessException('2010:待审批工单数量已达上限，请先处理已有待审批工单')
+    }
+
     try {
       const ticketId = await withDeadlockRetry(() => this.em.transaction(async (manager) => {
         const result = await manager.insert(TicketEntity, {
@@ -107,18 +128,19 @@ export class TicketCommandService {
         })
         return id
       }), { op: 'submit' })
+      this.log.info('ticket.submitted', { ticketId })
       return { ticket: await this.viewOf(actor, ticketId), replayed: false }
     }
     catch (error) {
       if (!isDuplicateEntry(error))
         throw error
       // 并发的同键提交会等待首个插入提交后才得到唯一键冲突，此时可以读到已提交的工单
-      const existing = await this.em.findOneBy(TicketEntity, { applicantId: actor.uid, clientRequestId: dto.clientRequestId })
-      if (!existing)
+      const concurrent = await this.em.findOneBy(TicketEntity, { applicantId: actor.uid, clientRequestId: dto.clientRequestId })
+      if (!concurrent)
         throw error
-      if (existing.clientRequestHash !== hash)
+      if (concurrent.clientRequestHash !== hash)
         throw new BusinessException(ErrorEnum.TICKET_IDEMPOTENCY_CONFLICT)
-      return { ticket: toTicketView(existing, actor, this.config.maxRounds), replayed: true }
+      return { ticket: toTicketView(concurrent, actor, this.config.maxRounds), replayed: true }
     }
   }
 
@@ -137,6 +159,7 @@ export class TicketCommandService {
         detail: { before, after: contentOf(dto), version: dto.version + 1 },
       })
     }), { op: 'edit' })
+    this.log.info('ticket.updated', { ticketId: id })
     return this.viewOf(actor, id)
   }
 
@@ -153,6 +176,7 @@ export class TicketCommandService {
         toStatus: TicketStatus.WITHDRAWN,
       })
     }), { op: 'withdraw' })
+    this.log.info('ticket.withdrawn', { ticketId: id })
     return this.viewOf(actor, id)
   }
 
@@ -186,6 +210,7 @@ export class TicketCommandService {
       })
       return this.createExecution(manager, id, 1, ExecutionTrigger.APPROVAL, actor, now)
     }), { op: 'approve' })
+    this.log.info('ticket.approved', { ticketId: id, executionId, roundNo: 1 })
     await this.enqueueAfterCommit(id, executionId)
     return this.viewOf(actor, id)
   }
@@ -213,6 +238,7 @@ export class TicketCommandService {
         detail: { comment: dto.comment, version: dto.version },
       })
     }), { op: 'reject' })
+    this.log.info('ticket.rejected', { ticketId: id })
     return this.viewOf(actor, id)
   }
 
@@ -240,6 +266,7 @@ export class TicketCommandService {
       })
       return this.createExecution(manager, id, newRound, ExecutionTrigger.MANUAL_RETRY, actor, now)
     }), { op: 'retry' })
+    this.log.info('ticket.retried', { ticketId: id, executionId, roundNo: newRound })
     await this.enqueueAfterCommit(id, executionId)
     return this.viewOf(actor, id)
   }
@@ -285,6 +312,7 @@ export class TicketCommandService {
         },
       })
     }), { op: 'reset_rounds' })
+    this.log.info('ticket.rounds_reset', { ticketId: id })
     return this.viewOf(actor, id)
   }
 
@@ -383,7 +411,7 @@ export class TicketCommandService {
     }
     catch (error) {
       const message = truncateMessage((error as Error)?.message)
-      this.logger.error(`开通任务入队失败，等待对账补投：ticket=${ticketId} execution=${executionId} ${message}`)
+      this.log.error('enqueue.failed', { ticketId, executionId, errorClass: errorClassOf(error), errorMessage: message })
       try {
         await this.events.append(this.em, {
           ticketId,
@@ -394,7 +422,7 @@ export class TicketCommandService {
         })
       }
       catch (eventError) {
-        this.logger.error(`记录入队失败事件时出错：${(eventError as Error)?.message}`)
+        this.log.error('enqueue.event_failed', { ticketId, executionId, errorClass: errorClassOf(eventError) })
       }
     }
   }
