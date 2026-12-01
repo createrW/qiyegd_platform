@@ -4,19 +4,245 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROFILE="${QY_COLIMA_PROFILE:-qiyegd}"
-# 始终指向本项目的虚拟机，不沿用调用方环境里的 DOCKER_CONTEXT，避免误操作别的 docker 环境
-export DOCKER_CONTEXT="colima-${PROFILE}"
+DEVENV_ENV_FILE="$ROOT/.devenv.env"
 # 首次创建虚拟机时使用的规格；已存在的 profile 沿用它自己的配置
 VM_CPU="${QY_VM_CPU:-4}"
 VM_MEMORY="${QY_VM_MEMORY:-6}"
 VM_DISK="${QY_VM_DISK:-40}"
-COMPOSE=(docker compose -f "$ROOT/docker-compose.yml")
+PROFILE="${QY_COLIMA_PROFILE:-qiyegd}"
+DOCKER_CONTEXT="colima-${PROFILE}"
+COMPOSE=()
+E2E=()
 
 log() { printf '\033[36m[devenv]\033[0m %s\n' "$*"; }
 die() {
   printf '\033[31m[devenv]\033[0m %s\n' "$*" >&2
   exit 1
+}
+
+# 加载 $ROOT/.devenv.env（若存在），且允许调用方环境变量覆盖
+load_devenv_env() {
+  local line key val
+  [ -f "$DEVENV_ENV_FILE" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      '' | '#'*) continue ;;
+      export\ *) line="${line#export }" ;;
+    esac
+    case "$line" in
+      *=*)
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="$(printf '%s' "$key" | tr -d '[:space:]')"
+        case "$key" in
+          '' | *[!A-Za-z0-9_]*) continue ;;
+        esac
+        case "$val" in
+          \"*\") val="${val#\"}"; val="${val%\"}" ;;
+          \'*\') val="${val#\'}"; val="${val%\'}" ;;
+        esac
+        if eval "[ -z \"\${${key}+x}\" ]"; then
+          export "${key}=${val}"
+        fi
+        ;;
+    esac
+  done <"$DEVENV_ENV_FILE"
+}
+
+is_worktree() {
+  [ -f "$ROOT/.git" ]
+}
+
+# Worktree 防误触护栏、保留环境名保护与隔离变量解析
+init_isolation() {
+  local raw_env="${QY_ENV_NAME:-}"
+  local raw_proj="${QY_COMPOSE_PROJECT:-}"
+
+  if is_worktree; then
+    if [ -z "$raw_env" ] && [ -z "$raw_proj" ]; then
+      die "当前目录为 git worktree（${ROOT}），禁止回落到默认 qiyegd 环境。请设置非 default 的 QY_ENV_NAME / QY_COMPOSE_PROJECT，或在 ${DEVENV_ENV_FILE} 中配置"
+    fi
+    if [ "$raw_env" = "default" ]; then
+      die "git worktree 禁止使用 QY_ENV_NAME=default"
+    fi
+    if [ -z "$raw_proj" ]; then
+      raw_proj="qiyegd-${raw_env}"
+    fi
+    if [ -z "$raw_env" ]; then
+      if [ "$raw_proj" = "qiyegd" ]; then
+        raw_env="default"
+      else
+        raw_env="${raw_proj#qiyegd-}"
+      fi
+    fi
+    case "$raw_proj" in
+      qiyegd | audit-*)
+        die "git worktree 禁止操作保留项目 ${raw_proj}"
+        ;;
+    esac
+  else
+    if [ -z "$raw_env" ] && [ -z "$raw_proj" ]; then
+      raw_env="default"
+      raw_proj="qiyegd"
+    elif [ -z "$raw_proj" ]; then
+      if [ "$raw_env" = "default" ]; then
+        raw_proj="qiyegd"
+      else
+        raw_proj="qiyegd-${raw_env}"
+      fi
+    elif [ -z "$raw_env" ]; then
+      if [ "$raw_proj" = "qiyegd" ]; then
+        raw_env="default"
+      else
+        raw_env="${raw_proj#qiyegd-}"
+      fi
+    fi
+  fi
+
+  case "$raw_proj" in
+    *[!A-Za-z0-9_-]* | '')
+      die "非法的 QY_COMPOSE_PROJECT：${raw_proj}（仅允许字母、数字、下划线与连字符）"
+      ;;
+  esac
+  case "$raw_env" in
+    *[!A-Za-z0-9_-]* | '')
+      die "非法的 QY_ENV_NAME：${raw_env}（仅允许字母、数字、下划线与连字符）"
+      ;;
+  esac
+
+  export QY_ENV_NAME="$raw_env"
+  export QY_COMPOSE_PROJECT="$raw_proj"
+  export QY_DB_DATABASE="${QY_DB_DATABASE:-qiyegd}"
+}
+
+# 校验目标 Compose 项目已有容器的 working_dir 标签与当前 $ROOT 一致
+check_project_working_dir() {
+  docker info >/dev/null 2>&1 || return 0
+  local cids cid wd
+  cids="$(docker ps -aq --filter "label=com.docker.compose.project=${QY_COMPOSE_PROJECT}" 2>/dev/null || true)"
+  [ -n "$cids" ] || return 0
+  for cid in $cids; do
+    wd="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$cid" 2>/dev/null || true)"
+    if [ "$wd" != "$ROOT" ]; then
+      die "Compose 项目 ${QY_COMPOSE_PROJECT} 已有容器属于目录 ${wd}，与当前工作区 ${ROOT} 不符，拒绝操作"
+    fi
+  done
+}
+
+validate_port() {
+  local name="$1" port="$2"
+  case "$port" in
+    '' | *[!0-9]*) die "端口 ${name} 非法：${port}" ;;
+  esac
+  if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+    die "端口 ${name} 超出范围（1-65535）：${port}"
+  fi
+}
+
+# 返回 0 表示端口可用（未占用或仅被当前项目自身容器占用）；返回 1 并输出占用描述表示冲突
+port_busy_reason() {
+  local port="$1"
+  local name proj ports owned_by_self=0
+  if docker info >/dev/null 2>&1; then
+    while IFS=$'\t' read -r name proj ports; do
+      [ -n "$name" ] || continue
+      case ", ${ports}," in
+        *":${port}->"* | *" ${port}->"*)
+          if [ "$proj" = "$QY_COMPOSE_PROJECT" ]; then
+            owned_by_self=1
+          else
+            printf '容器 %s（项目 %s）' "$name" "${proj:-未知}"
+            return 1
+          fi
+          ;;
+      esac
+    done <<<"$(docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Ports}}' 2>/dev/null || true)"
+  fi
+  if [ "$owned_by_self" -eq 0 ]; then
+    if perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>shift,Proto=>"tcp",Timeout=>1); exit($s?0:1)' "$port" 2>/dev/null; then
+      printf '宿主机或外部进程（127.0.0.1:%s）' "$port"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+upsert_devenv_env() {
+  local key="$1" val="$2" tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/devenv-env.XXXXXX")"
+  if [ -f "$DEVENV_ENV_FILE" ]; then
+    awk -v k="$key" -v v="$val" '
+      BEGIN { done = 0 }
+      $0 ~ "^(export[[:space:]]+)?" k "=" {
+        if (!done) { print k "=" v; done = 1 }
+        next
+      }
+      { print }
+      END { if (!done) print k "=" v }
+    ' "$DEVENV_ENV_FILE" >"$tmp"
+  else
+    printf '%s=%s\n' "$key" "$val" >"$tmp"
+  fi
+  mv "$tmp" "$DEVENV_ENV_FILE"
+}
+
+port_in_list() {
+  local needle="$1" item
+  shift
+  for item in "$@"; do
+    [ "$item" = "$needle" ] && return 0
+  done
+  return 1
+}
+
+# 解析并校验 4 个宿主机端口；支持 QY_DYNAMIC_PORTS=1 自动分配并持久化至 .devenv.env
+resolve_ports() {
+  local spec var def r_start r_end val reason cand assigned=0
+  local chosen=()
+  local specs=(
+    "QY_MYSQL_PORT:13307:23307:23399"
+    "QY_REDIS_PORT:16379:26379:26479"
+    "QY_API_PORT:7001:17001:17099"
+    "QY_WEB_PORT:8088:18088:18188"
+  )
+  for spec in "${specs[@]}"; do
+    IFS=: read -r var def r_start r_end <<<"$spec"
+    eval "val=\"\${${var}:-}\""
+    if [ -z "$val" ] && [ "${QY_DYNAMIC_PORTS:-0}" = "1" ]; then
+      cand="$r_start"
+      while [ "$cand" -le "$r_end" ]; do
+        if ! port_in_list "$cand" "${chosen[@]+"${chosen[@]}"}" && port_busy_reason "$cand" >/dev/null; then
+          val="$cand"
+          assigned=1
+          break
+        fi
+        cand=$((cand + 1))
+      done
+      [ -n "$val" ] || die "无法在 ${r_start}-${r_end} 为 ${var} 分配空闲端口"
+    else
+      [ -n "$val" ] || val="$def"
+      validate_port "$var" "$val"
+      if port_in_list "$val" "${chosen[@]+"${chosen[@]}"}"; then
+        die "端口 ${val}（${var}）与其他服务端口重复"
+      fi
+      if ! reason="$(port_busy_reason "$val")"; then
+        die "端口 ${val}（${var}）已被 ${reason} 占用；请指定空闲端口或设置 QY_DYNAMIC_PORTS=1"
+      fi
+    fi
+    eval "export ${var}=\"\$val\""
+    chosen+=("$val")
+  done
+
+  if [ "$assigned" -eq 1 ]; then
+    upsert_devenv_env QY_ENV_NAME "$QY_ENV_NAME"
+    upsert_devenv_env QY_COMPOSE_PROJECT "$QY_COMPOSE_PROJECT"
+    upsert_devenv_env QY_MYSQL_PORT "$QY_MYSQL_PORT"
+    upsert_devenv_env QY_REDIS_PORT "$QY_REDIS_PORT"
+    upsert_devenv_env QY_API_PORT "$QY_API_PORT"
+    upsert_devenv_env QY_WEB_PORT "$QY_WEB_PORT"
+    log "已分配动态端口并写入 ${DEVENV_ENV_FILE}：mysql=${QY_MYSQL_PORT}, redis=${QY_REDIS_PORT}, api=${QY_API_PORT}, web=${QY_WEB_PORT}"
+  fi
 }
 
 in_dev() { "${COMPOSE[@]}" exec -T dev bash -lc "$*"; }
@@ -54,6 +280,8 @@ ensure_vm() {
 
 ensure_infra() {
   ensure_vm
+  check_project_working_dir
+  resolve_ports
   "${COMPOSE[@]}" up -d --build mysql redis dev
 }
 
@@ -106,8 +334,7 @@ start_worker() {
   docker inspect -f '{{.State.StartedAt}}' "$cid"
 }
 
-E2E=(docker compose -f "$ROOT/docker-compose.yml" --profile e2e)
-
+# E2E compose 命令在初始化隔离变量后由主入口组装
 # 首次运行在 e2e 容器内安装依赖（node_modules 位于命名卷）；浏览器已内置于官方镜像。
 # colima 的挂载目录不会把宿主机上的文件变更通知传进容器，web 里的 vite 收不到修改事件，会一直提供启动时缓存的旧模块
 # （计划 003 U7 实测：源码已改，vite 仍返回 U6 之前的版本）。所以每次运行 E2E 前重启 web，让浏览器拿到磁盘上的最新代码
@@ -144,9 +371,18 @@ e2e_run() {
     project=chromium
   fi
   # 截图文件名不含引擎名：非 chromium 的截图写到未入库的目录，避免覆盖已入库的 Chromium 证据；
+  # 非默认环境下默认写到 evidence-${QY_ENV_NAME}，避免污染已跟踪截图目录；
   # 调用方显式设置 E2E_EVIDENCE_DIR 时以其为准
-  if [ "$project" != chromium ] && [ -z "${E2E_EVIDENCE_DIR:-}" ]; then
-    evidence_env=(-e "E2E_EVIDENCE_DIR=/workspace/e2e/test-results/evidence-$project")
+  if [ -z "${E2E_EVIDENCE_DIR:-}" ]; then
+    if [ "$QY_ENV_NAME" != "default" ]; then
+      if [ "$project" = chromium ]; then
+        evidence_env=(-e "E2E_EVIDENCE_DIR=/workspace/e2e/test-results/evidence-${QY_ENV_NAME}")
+      else
+        evidence_env=(-e "E2E_EVIDENCE_DIR=/workspace/e2e/test-results/evidence-${QY_ENV_NAME}-${project}")
+      fi
+    elif [ "$project" != chromium ]; then
+      evidence_env=(-e "E2E_EVIDENCE_DIR=/workspace/e2e/test-results/evidence-${project}")
+    fi
   fi
   e2e_prepare
   "${E2E[@]}" run --rm -T ${evidence_env[@]+"${evidence_env[@]}"} e2e npx playwright test tests/ticket-flow.spec.ts "$@"
@@ -166,7 +402,11 @@ e2e_cross() {
 crash_test() {
   local phases="cd /workspace/backend && pnpm exec tsx test/acceptance/recovery-phases.ts"
   local out ticket started_at with_browser=false observer_pid="" observer_status=0
-  local signal_dir="$ROOT/e2e/observer"
+  local signal_rel="e2e/observer"
+  if [ "$QY_ENV_NAME" != "default" ]; then
+    signal_rel="e2e/test-results/observer-${QY_ENV_NAME}"
+  fi
+  local signal_dir="$ROOT/${signal_rel}"
   [ "${1:-}" = "--with-browser" ] && with_browser=true
   app_built || die "后端尚未构建，先运行 scripts/devenv.sh build"
   "${COMPOSE[@]}" up -d api worker >/dev/null
@@ -175,9 +415,9 @@ crash_test() {
   if $with_browser; then
     e2e_prepare
     rm -rf "$signal_dir" && mkdir -p "$signal_dir"
-    log "后台启动浏览器观察用例（日志：e2e/observer/observer.log）"
-    "${E2E[@]}" run --rm -T -e E2E_SIGNAL_DIR=/workspace/e2e/observer e2e \
-      npx playwright test tests/worker-restart.spec.ts --project=chromium --output=observer/artifacts >"$signal_dir/observer.log" 2>&1 &
+    log "后台启动浏览器观察用例（日志：${signal_rel}/observer.log）"
+    "${E2E[@]}" run --rm -T -e "E2E_SIGNAL_DIR=/workspace/${signal_rel}" e2e \
+      npx playwright test tests/worker-restart.spec.ts --project=chromium --output="${signal_rel#e2e/}/artifacts" >"$signal_dir/observer.log" 2>&1 &
     observer_pid=$!
     for _ in $(seq 1 240); do
       [ -f "$signal_dir/logged-in" ] && break
@@ -408,7 +648,7 @@ redis_fault_cleanup() {
   if redis_paused; then "${COMPOSE[@]}" unpause redis >/dev/null || true; fi
   "${COMPOSE[@]}" start redis >/dev/null 2>&1 || true
   if ! redis_wait_healthy; then
-    log "Redis 未恢复，请手动执行：DOCKER_CONTEXT=$DOCKER_CONTEXT docker compose unpause redis 或 start redis"
+    log "Redis 未恢复，请手动执行：DOCKER_CONTEXT=${DOCKER_CONTEXT} docker compose -p ${QY_COMPOSE_PROJECT} unpause redis 或 start redis"
     exit 1
   fi
   redis_acl_restore || status=1
@@ -464,7 +704,7 @@ redis_fault_round() {
 container_health() { docker inspect -f '{{.State.Health.Status}}' "$1"; }
 
 # 从宿主机请求就绪接口：输出“HTTP 状态 用时秒数”，连不上时为“000 5”
-readyz_probe() { curl -s -o /dev/null -m 5 -w '%{http_code} %{time_total}' http://127.0.0.1:7001/api/readyz || printf '000 5'; }
+readyz_probe() { curl -s -o /dev/null -m 5 -w '%{http_code} %{time_total}' "http://127.0.0.1:${QY_API_PORT:-7001}/api/readyz" || printf '000 5'; }
 
 # 等 api 与 worker 都显示 healthy，最多 $1 秒
 wait_both_healthy() {
@@ -686,7 +926,7 @@ multi_worker_test() {
   "${COMPOSE[@]}" up -d api >/dev/null
   trap multi_worker_cleanup EXIT
   trap 'exit 130' INT TERM
-  MULTI_WORKER_PREP_OUT="$(mktemp "${TMPDIR:-/tmp}/qiyegd-multi-worker.XXXXXX")"
+  MULTI_WORKER_PREP_OUT="$(mktemp "${TMPDIR:-/tmp}/${QY_COMPOSE_PROJECT}-multi-worker.XXXXXX")"
   scale_workers 2
   in_dev "$MULTI_WORKER_PHASES assert-worker-count 2"
   multi_worker_control
@@ -743,6 +983,14 @@ usage() {
   demo [--reset]  用真实 API 生成状态各异的演示工单（--reset 先清空工单数据）
 
 环境变量（可选）
+  QY_ENV_NAME         环境标识符（主仓库默认 default；git worktree 必须显式指定非 default 值）
+  QY_COMPOSE_PROJECT  Compose 项目名（默认按 QY_ENV_NAME 派生：default->qiyegd，否则 qiyegd-<env>）
+  QY_MYSQL_PORT       MySQL 宿主机绑定端口（默认 13307）
+  QY_REDIS_PORT       Redis 宿主机绑定端口（默认 16379）
+  QY_API_PORT         API 宿主机绑定端口（默认 7001）
+  QY_WEB_PORT         Web 宿主机绑定端口（默认 8088）
+  QY_DYNAMIC_PORTS    设为 1 时自动探测空闲端口并写入 .devenv.env
+  QY_DB_DATABASE      MySQL 库名（默认 qiyegd）
   QY_COLIMA_PROFILE   colima profile 名，默认 qiyegd
   QY_VM_CPU、QY_VM_MEMORY、QY_VM_DISK
                       首次创建虚拟机时的核数、内存（GiB）、磁盘（GiB），默认 4、6、40；已存在的虚拟机不受影响
@@ -751,6 +999,29 @@ EOF
 
 cmd="${1:-help}"
 [ $# -gt 0 ] && shift
+
+if [ "$cmd" != "help" ] && [ "$cmd" != "-h" ] && [ "$cmd" != "--help" ]; then
+  load_devenv_env
+  PROFILE="${QY_COLIMA_PROFILE:-qiyegd}"
+  # 始终指向本项目的虚拟机，不沿用调用方环境里的 DOCKER_CONTEXT，避免误操作别的 docker 环境
+  export DOCKER_CONTEXT="colima-${PROFILE}"
+  VM_CPU="${QY_VM_CPU:-4}"
+  VM_MEMORY="${QY_VM_MEMORY:-6}"
+  VM_DISK="${QY_VM_DISK:-40}"
+  init_isolation
+  if [ "$QY_ENV_NAME" = "production" ]; then
+    case "$cmd" in
+      demo | crash-test | redis-fault-test | sigterm-test | multi-worker-test)
+        die "QY_ENV_NAME=production 时禁止执行 ${cmd}"
+        ;;
+    esac
+  fi
+  COMPOSE=(docker compose -p "$QY_COMPOSE_PROJECT" -f "$ROOT/docker-compose.yml")
+  E2E=(docker compose -p "$QY_COMPOSE_PROJECT" -f "$ROOT/docker-compose.yml" --profile e2e)
+  if [ "$cmd" != "vm" ]; then
+    check_project_working_dir
+  fi
+fi
 
 case "$cmd" in
   vm) ensure_vm ;;
@@ -788,7 +1059,7 @@ case "$cmd" in
     "$0" migrate
     "$0" hooks
     start_app
-    log "完成：前端 http://127.0.0.1:8088 ，API http://127.0.0.1:7001/api ，Swagger http://127.0.0.1:7001/api-docs"
+    log "完成（环境 ${QY_ENV_NAME}，项目 ${QY_COMPOSE_PROJECT}）：前端 http://127.0.0.1:${QY_WEB_PORT:-8088} ，API http://127.0.0.1:${QY_API_PORT:-7001}/api ，Swagger http://127.0.0.1:${QY_API_PORT:-7001}/api-docs"
     ;;
   test) in_dev "cd /workspace/backend && pnpm test" ;;
   test:int) in_dev "cd /workspace/backend && pnpm test:integration" ;;
@@ -807,6 +1078,6 @@ case "$cmd" in
   help | -h | --help) usage ;;
   *)
     usage
-    die "未知子命令：$cmd"
+    die "未知子命令：${cmd}"
     ;;
 esac

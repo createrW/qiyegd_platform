@@ -28,3 +28,13 @@ e2e/node_modules/
 e2e/test-results/
 e2e/playwright-report/
 e2e/observer/
+
+# 多环境隔离配置与生产环境变量
+.devenv.env
+.env.prod
+
+# 本地评测、压测与覆盖率产物
+.artifacts/
+benchmark/raw/
+backend/coverage/
+frontend/coverage/

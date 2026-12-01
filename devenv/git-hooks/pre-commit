@@ -7,9 +7,81 @@
 set -u
 
 ROOT="$(git rev-parse --show-toplevel)"
+DEVENV_ENV_FILE="$ROOT/.devenv.env"
+
+# 加载 $ROOT/.devenv.env（若存在），且允许调用方环境变量覆盖
+if [ -f "$DEVENV_ENV_FILE" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="$(printf '%s' "$line" | tr -d '\r')"
+    case "$line" in
+      '' | '#'*) continue ;;
+      export\ *) line="${line#export }" ;;
+    esac
+    case "$line" in
+      *=*)
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="$(printf '%s' "$key" | tr -d '[:space:]')"
+        case "$key" in
+          '' | *[!A-Za-z0-9_]*) continue ;;
+        esac
+        case "$val" in
+          \"*\") val="${val#\"}"; val="${val%\"}" ;;
+          \'*\') val="${val#\'}"; val="${val%\'}" ;;
+        esac
+        if eval "[ -z \"\${${key}+x}\" ]"; then
+          export "${key}=${val}"
+        fi
+        ;;
+    esac
+  done <"$DEVENV_ENV_FILE"
+fi
+
 # 与 scripts/devenv.sh 一致：始终指向本项目的虚拟机，不沿用调用方环境里的 DOCKER_CONTEXT
 export DOCKER_CONTEXT="colima-${QY_COLIMA_PROFILE:-qiyegd}"
 COMPOSE_FILE_PATH="$ROOT/docker-compose.yml"
+
+raw_env="${QY_ENV_NAME:-}"
+raw_proj="${QY_COMPOSE_PROJECT:-}"
+
+if [ -f "$ROOT/.git" ]; then
+  if [ -z "$raw_env" ] && [ -z "$raw_proj" ]; then
+    echo "[pre-commit] 当前目录为 git worktree（${ROOT}），禁止回落到默认 qiyegd 项目。请设置 QY_ENV_NAME / QY_COMPOSE_PROJECT 或配置 .devenv.env" >&2
+    exit 1
+  fi
+  if [ "$raw_env" = "default" ]; then
+    echo "[pre-commit] git worktree 禁止使用 QY_ENV_NAME=default" >&2
+    exit 1
+  fi
+  [ -n "$raw_proj" ] || raw_proj="qiyegd-${raw_env}"
+  [ -n "$raw_env" ] || raw_env="${raw_proj#qiyegd-}"
+  case "$raw_proj" in
+    qiyegd | audit-*)
+      echo "[pre-commit] git worktree 禁止操作保留项目 ${raw_proj}" >&2
+      exit 1
+      ;;
+  esac
+else
+  if [ -z "$raw_env" ] && [ -z "$raw_proj" ]; then
+    raw_env="default"
+    raw_proj="qiyegd"
+  elif [ -z "$raw_proj" ]; then
+    if [ "$raw_env" = "default" ]; then
+      raw_proj="qiyegd"
+    else
+      raw_proj="qiyegd-${raw_env}"
+    fi
+  elif [ -z "$raw_env" ]; then
+    if [ "$raw_proj" = "qiyegd" ]; then
+      raw_env="default"
+    else
+      raw_env="${raw_proj#qiyegd-}"
+    fi
+  fi
+fi
+
+export QY_ENV_NAME="$raw_env"
+export QY_COMPOSE_PROJECT="$raw_proj"
 
 # macOS 自带的 bash 3.2 在 UTF-8 locale 下，会把紧跟在 $变量名 后面的多字节字符的首字节并入变量名，
 # 配合 set -u 直接以 unbound variable 退出（scripts/devenv.sh 的启动路径出过这个问题）。
@@ -25,9 +97,31 @@ if [ -n "$unsafe_expansions" ]; then
   exit 1
 fi
 
-if ! docker compose -f "$COMPOSE_FILE_PATH" ps --status running --services 2>/dev/null | grep -qx dev; then
-  echo "[pre-commit] 隔离环境的 dev 容器未运行，无法执行 lint-staged。请先运行 scripts/devenv.sh up" >&2
+cids="$(docker ps -aq --filter "label=com.docker.compose.project=${QY_COMPOSE_PROJECT}" 2>/dev/null || true)"
+if [ -n "$cids" ]; then
+  for cid in $cids; do
+    wd="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$cid" 2>/dev/null || true)"
+    if [ "$wd" != "$ROOT" ]; then
+      echo "[pre-commit] Compose 项目 ${QY_COMPOSE_PROJECT} 已有容器属于目录 ${wd}，与当前工作区 ${ROOT} 不符，拒绝操作" >&2
+      exit 1
+    fi
+  done
+fi
+
+if ! docker compose -p "$QY_COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" ps --status running --services 2>/dev/null | grep -qx dev; then
+  echo "[pre-commit] 隔离环境（${QY_COMPOSE_PROJECT}）的 dev 容器未运行，无法执行 lint-staged。请先运行 scripts/devenv.sh up" >&2
   exit 1
+fi
+
+# worktree 下容器只挂载了当前 worktree 目录，容器内无法访问主仓库 .git/worktrees/...；
+# 此时直接由宿主机提取已暂存的 backend JS/TS 文件，并在容器内调用 eslint 校验。
+if [ -f "$ROOT/.git" ]; then
+  staged_be_files="$(git diff --cached --name-only --diff-filter=ACMR -- 'backend/*.ts' 'backend/*.js' 'backend/*.mjs' 'backend/*.cjs' 'backend/**/*.ts' 'backend/**/*.js' 'backend/**/*.mjs' 'backend/**/*.cjs' | sed 's|^backend/||' || true)"
+  if [ -n "$staged_be_files" ]; then
+    # shellcheck disable=SC2086
+    printf '%s\n' "$staged_be_files" | xargs -I{} printf '%s\n' '{}' | docker compose -p "$QY_COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" exec -T dev sh -c 'cd /workspace/backend && xargs pnpm exec eslint'
+  fi
+  exit 0
 fi
 
 # git 执行钩子时可能通过 GIT_INDEX_FILE 指向本次提交使用的索引，换算成容器内路径后一并传入
@@ -52,9 +146,9 @@ host_state="$(sh -c "$state_cmd")"
 
 container_state() {
   if [ -n "$INDEX_ARG" ]; then
-    docker compose -f "$COMPOSE_FILE_PATH" exec -T -e "$INDEX_ARG" dev sh -c "cd /workspace && $state_cmd"
+    docker compose -p "$QY_COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" exec -T -e "$INDEX_ARG" dev sh -c "cd /workspace && $state_cmd"
   else
-    docker compose -f "$COMPOSE_FILE_PATH" exec -T dev sh -c "cd /workspace && $state_cmd"
+    docker compose -p "$QY_COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" exec -T dev sh -c "cd /workspace && $state_cmd"
   fi
 }
 
@@ -69,6 +163,6 @@ until [ "$(container_state)" = "$host_state" ]; do
 done
 
 if [ -n "$INDEX_ARG" ]; then
-  exec docker compose -f "$COMPOSE_FILE_PATH" exec -T -e "$INDEX_ARG" dev sh -c 'cd /workspace/backend && pnpm exec lint-staged'
+  exec docker compose -p "$QY_COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" exec -T -e "$INDEX_ARG" dev sh -c 'cd /workspace/backend && pnpm exec lint-staged'
 fi
-exec docker compose -f "$COMPOSE_FILE_PATH" exec -T dev sh -c 'cd /workspace/backend && pnpm exec lint-staged'
+exec docker compose -p "$QY_COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" exec -T dev sh -c 'cd /workspace/backend && pnpm exec lint-staged'

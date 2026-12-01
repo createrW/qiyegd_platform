@@ -5,7 +5,7 @@
 #   DOCKER_CONTEXT=colima-qiyegd docker compose <subcommand>
 # 日常请使用 scripts/devenv.sh 封装的子命令。
 # 端口只绑定 127.0.0.1；账号口令仅用于本机开发，任何共享环境都必须替换。
-name: qiyegd
+name: ${QY_COMPOSE_PROJECT:-qiyegd}
 
 x-dev-image: &dev-image
   build:
@@ -53,7 +53,7 @@ services:
       MYSQL_DATABASE: ${QY_DB_DATABASE:-qiyegd}
       TZ: Asia/Shanghai
     ports:
-      - '127.0.0.1:13307:3306'
+      - '127.0.0.1:${QY_MYSQL_PORT:-13307}:3306'
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -67,7 +67,7 @@ services:
     # AOF 持久化：队列任务落在 Redis，Redis 自身重启也不丢任务
     command: ['redis-server', '--appendonly', 'yes', '--requirepass', '${QY_REDIS_PASSWORD:-qiyegd_dev_redis}']
     ports:
-      - '127.0.0.1:16379:6379'
+      - '127.0.0.1:${QY_REDIS_PORT:-16379}:6379'
     volumes:
       - redis_data:/data
     healthcheck:
@@ -86,10 +86,12 @@ services:
       <<: *runtime-env
       QY_DB_HOST: mysql
       QY_DB_PORT: '3306'
+      QY_DB_DATABASE: ${QY_DB_DATABASE:-qiyegd}
       QY_DB_PASSWORD: ${QY_DB_PASSWORD:-qiyegd_dev_root}
       QY_REDIS_HOST: redis
       QY_REDIS_PORT: '6379'
       QY_REDIS_PASSWORD: ${QY_REDIS_PASSWORD:-qiyegd_dev_redis}
+      QY_ENV_NAME: ${QY_ENV_NAME:-default}
     depends_on: *db-ready
 
   # HTTP API（含受开关控制的 mock 云接口）。运行一次性构建产物，避免与 worker 共用 watch 输出目录
@@ -106,7 +108,7 @@ services:
       <<: *runtime-env
       NODE_ENV: development
     ports:
-      - '127.0.0.1:7001:7001'
+      - '127.0.0.1:${QY_API_PORT:-7001}:7001'
     depends_on: *db-ready
     restart: unless-stopped
     # 计划 003 KTD12：请求就绪接口，MySQL 与 Redis 都可用才算健康（接口在 3 秒内答复）。
@@ -157,7 +159,7 @@ services:
       # 允许 compose 网络内以服务名 web 访问（E2E 容器使用），不改上游 vite 配置
       __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: web
     ports:
-      - '127.0.0.1:8088:8088'
+      - '127.0.0.1:${QY_WEB_PORT:-8088}:8088'
     depends_on:
       - api
     restart: unless-stopped
