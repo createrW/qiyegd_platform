@@ -3,7 +3,7 @@
 > **调研基准日**：`2026-12-01`
 > **评估目标架构**：`qiyegd_platform` 完整生产拓扑 = **NestJS API（Fastify + SSE/Socket.IO） + 独立常驻 Bull Worker（每 5s 心跳写 Redis + 每 15s 扫 MySQL 对账） + MySQL 8.4（InnoDB 行锁事务） + Redis 7.4（AOF 持久化 + Lua 脚本 + `BRPOPLPUSH` 阻塞消费） + Nginx 静态前端/反代**。
 >
-> **核心结论先行**：截至 `2026-12-01`，**不存在**“永久零费用、无需绑卡、且能 24/7 无休眠稳定运行本项目全部 4 类组件（尤其独立常驻 Worker + MySQL 8.4 + 持久化 Redis）”的公有云免费层组合。免费公有云仅适合托管静态前端或无状态演示 API；完整可验证生产闭环请优先采用本地/自托管 Docker 生产路径（[`deploy/docker-compose.prod.yml`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/deploy/docker-compose.prod.yml)）或低成本付费最小组合。
+> **核心结论先行**：截至 `2026-12-01`，**不存在**“永久零费用、无需绑卡、且能 24/7 无休眠稳定运行本项目全部 4 类组件（尤其独立常驻 Worker + MySQL 8.4 + 持久化 Redis）”的公有云免费层组合。免费公有云仅适合托管静态前端或无状态演示 API；完整可验证生产闭环请优先采用本地/自托管 Docker 生产路径（[`deploy/docker-compose.prod.yml`](../../deploy/docker-compose.prod.yml)）或低成本付费最小组合。
 
 ---
 
@@ -13,8 +13,8 @@
 
 1. **独立常驻 Worker 进程（`dist/worker.js`）**：
    - 使用 Bull 4.16.5（依赖 `ioredis` 长连接与 `BRPOPLPUSH`/`BLMOVE` 阻塞弹出、每 5s `stalledInterval` 检查、`EVALSHA` Lua 脚本）；
-   - [`WorkerHeartbeatService`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/backend/src/modules/resource-ticket/worker/worker-heartbeat.service.ts#L84-L100) 每 5 秒执行一次 `MULTI/EXEC`（写 3 个键 + 读取 `queue.jobCounts()`）并刷新 `/tmp/res-worker-heartbeat`；
-   - [`ProvisionReconcilerService`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/backend/src/modules/resource-ticket/worker/provision-reconciler.service.ts#L104-L108) 每 15 秒轮询 MySQL `res_ticket_execution`。
+   - [`WorkerHeartbeatService`](../../backend/src/modules/resource-ticket/worker/worker-heartbeat.service.ts#L84-L100) 每 5 秒执行一次 `MULTI/EXEC`（写 3 个键 + 读取 `queue.jobCounts()`）并刷新 `/tmp/res-worker-heartbeat`；
+   - [`ProvisionReconcilerService`](../../backend/src/modules/resource-ticket/worker/provision-reconciler.service.ts#L104-L108) 每 15 秒轮询 MySQL `res_ticket_execution`。
    - **约束影响**：任何“不支持 Worker 类型”、“空闲自动休眠（Scale-to-Zero）”或“按 Redis 命令数严格超低封顶”的免费层都会直接打断对账与心跳，或数天内耗尽月度额度。
 2. **MySQL 8.4 兼容性与行锁语义**：
    - 使用 TypeORM 0.3 `SELECT ... FOR UPDATE` 悲观写锁（`execution -> ticket` 统一锁序）、`NOW(3)` 与 `DATE_ADD(NOW(3), INTERVAL ... DAY/MICROSECOND)`、`ER_DUP_ENTRY`/`1213`/`1205` 错误码识别。
@@ -52,7 +52,7 @@
 
 | 费用维度 | 免费公有云受限边界 | 最小可用付费公有云方案（估算） | 本地 / 自有宿主机 Docker 完整路径 |
 | --- | --- | --- | --- |
-| **1. 应用托管**（API + 独立 Worker + Web 静态） | 静态前端可免费放 Cloudflare Pages / Vercel；Render/Koyeb Free 均禁 Worker 且休眠；Railway Free $1 额度会在数日内被常驻 Worker 耗尽 | - **单台低配 VPS（1C2G / 2C2G）Docker Compose**：约 **$5–$10/月**<br>- **Railway Hobby**：$5 基础费 + API/Worker 24/7 常驻计费约 **$6–$10/月**<br>- **Fly.io**：API(512MB) + Worker(256–512MB) 约 **$5.5–$8/月** | **¥0 云账单**（直接运行 [`deploy/docker-compose.prod.yml`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/deploy/docker-compose.prod.yml)） |
+| **1. 应用托管**（API + 独立 Worker + Web 静态） | 静态前端可免费放 Cloudflare Pages / Vercel；Render/Koyeb Free 均禁 Worker 且休眠；Railway Free $1 额度会在数日内被常驻 Worker 耗尽 | - **单台低配 VPS（1C2G / 2C2G）Docker Compose**：约 **$5–$10/月**<br>- **Railway Hobby**：$5 基础费 + API/Worker 24/7 常驻计费约 **$6–$10/月**<br>- **Fly.io**：API(512MB) + Worker(256–512MB) 约 **$5.5–$8/月** | **¥0 云账单**（直接运行 [`deploy/docker-compose.prod.yml`](../../deploy/docker-compose.prod.yml)） |
 | **2. DB & Redis 存储与计算** | - TiDB Starter：5 GiB + 50M RUs/月（$0，但非原生 MySQL 8.4）<br>- Upstash Redis：500k cmd/月（**不抗 Bull 心跳/轮询，半月内耗尽**）<br>- Render Key Value：25 MB 无持久化 | - 若同机 Docker 自建 MySQL 8.4 + Redis 7.4 AOF：含在 VPS **$0** 额外软件费（仅占内存与磁盘）<br>- 若用托管：TiDB Starter（$0）+ Upstash Pay-As-You-Go / 固定套餐（$10+/月）或 Railway 内置卷 | **¥0 云账单**（命名卷 `mysql_data` + `redis_data` + `scripts/deploy.sh backup/restore`） |
 | **3. 网络出网与公网 IP** | 免费层通常共享出网并限制 10–100 GB/月 | - Fly.io 独立 IPv4 $2/月、出网 $0.02–$0.04/GB<br>- Railway 出网 $0.05/GB<br>- VPS 通常自带 1 IPv4 + 1–2 TB 月流量 | 仅本地 `127.0.0.1` 或内网访问（出网 ¥0） |
 | **4. 观测、日志与备份存储** | 免费平台日志通常仅保留 1–7 天且无持久化指标库 | 容器日志轮转（`LOGGER_MAX_FILES=14`）+ 对象存储备份（几 GB 约 <$0.1/月）；自建 Prometheus/Grafana 另需 ~512MB RAM | 本地 `.artifacts/backups/` 归档 + `/api/res/ops/summary` + `/api/res/ops/metrics` |
@@ -63,6 +63,6 @@
 
 1. **禁止虚构“永久零费用全栈方案”**：因本项目包含**独立常驻 Bull Worker + 5 秒心跳/对账 + MySQL 行锁事务 + AOF Redis**，任何宣称在 Render / Koyeb / Railway Free / Upstash Free 上“永久免费且 24/7 稳定无休眠运行全栈”的方案均违背平台 2026-12-01 官方条款。
 2. **推荐交付与验证路径（路线 B 默认）**：
-   - **本地 / 自有机器交付与验收**：使用 [`deploy/docker-compose.prod.yml`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/deploy/docker-compose.prod.yml) + [`scripts/deploy.sh`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/scripts/deploy.sh)，完整运行 Nginx 同源反代、非 root `node` 生产镜像、`NODE_ENV=production`（禁用 `MOCK_CLOUD_ENABLED`）、MySQL 8.4 与 Redis 7.4 AOF 及备份恢复闭环。
+   - **本地 / 自有机器交付与验收**：使用 [`deploy/docker-compose.prod.yml`](../../deploy/docker-compose.prod.yml) + [`scripts/deploy.sh`](../../scripts/deploy.sh)，完整运行 Nginx 同源反代、非 root `node` 生产镜像、`NODE_ENV=production`（禁用 `MOCK_CLOUD_ENABLED`）、MySQL 8.4 与 Redis 7.4 AOF 及备份恢复闭环。
    - **最小可用公有云上云路径（如确需公网可访问）**：优先选择 **1 台 2C2G（或 2C4G）低成本 VPS（约 $5–$12/月）+ HTTPS 反向代理**直接运行 `deploy/docker-compose.prod.yml`；它既消除了 Upstash 命令计费与休眠冷启动问题，也避免了 TiDB 分布式锁兼容性差异，且整体月成本低于拆分使用多个托管 PaaS 付费套餐。
    - **免费公有云仅限受限演示边界**：若仅用于静态前端演示或短时展示 HTTP API（关闭真实异步开通或接受休眠/手动唤醒），可将前端部署在静态托管（如 Cloudflare Pages）并配置后端演示源，但必须在说明中显式标注 **Worker 离线与队列不可用边界**。

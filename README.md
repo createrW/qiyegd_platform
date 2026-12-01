@@ -85,7 +85,7 @@ flowchart LR
 - **审计**：每张工单有一条事件时间线，记录用户操作与系统动作；审计员按数据范围追踪工单，导出 CSV 并留下导出记录。
 - **权限**：员工、部门主管、审计员三种角色；数据范围（本人、本部门、全部）由服务端从数据库解析，不信任前端传来的参数。
 - **故障恢复**：worker 崩溃、任务丢失、Redis 故障之后工单能自动收敛，同一张工单至多开通一台实例。
-- **故障演示**：模拟云有成功、失败、超时、先失败后成功四种模式，可以在界面上切换。
+- **故障演示**：模拟云支持正常（`success`）加五种故障模式（`fail`、`timeout`、`flaky`、`unauthorized`、`unprocessable`，共六种模式），可以在界面上切换。
 
 ## 安装
 
@@ -157,6 +157,10 @@ scripts/devenv.sh demo --reset
 | `RES_EXPORT_MAX_ROWS`（5000） | 单次导出行数上限 |
 | `MOCK_CLOUD_ENABLED`（false）、`MOCK_CLOUD_TOKEN`、`MOCK_CLOUD_BASE_URL`（`http://api:7001`） | 模拟云开关、内部令牌（至少 32 位）、worker 调用地址；`NODE_ENV=production` 时开启即拒绝启动 |
 | `MOCK_CLOUD_TIMEOUT_DELAY_MS`（6500） | `timeout` 模式下模拟云的响应延迟，必须介于调用超时与“调用超时加退避基数”之间 |
+| `RES_PROVIDER_DRIVER`（`mock`）、`RES_PROVIDER_BASE_URL` | 开通驱动切换：`mock`（开发模拟云）或 `http`（受控外部 HTTP 驱动，配合 `SsrfGuard`） |
+| `RES_MASTER_KEYS`、`RES_PROVIDER_TOKEN_ENC`、`RES_PROVIDER_ALLOW_PRIVATE_CIDRS` | 外部 HTTP 驱动的多版本（`kid`）AES-256-GCM 主密钥、密文凭据（`enc:v1:...`）与受限内网 CIDR 放行名单（始终禁止云元数据 `169.254.0.0/16`） |
+| `RES_WORKER_CONCURRENCY`（4） | 单个 worker 进程内 Bull 队列并发消费槽位数 |
+| `RES_MAX_PENDING_PER_USER`（50）、`RES_MAX_CONFIG_ERROR_CREDITS`（3） | 单用户待审批（`PENDING_APPROVAL`）工单配额上限（超限返回 `2010`）与配置错误返还轮次额度的累计上限 |
 | `THROTTLE_LIMIT`（20）、`THROTTLE_TTL_MS`（60000） | 全局限流阈值；工单接口单独放宽为 `max(300, THROTTLE_LIMIT)` 次 / 60 秒 |
 
 时序相关的配置之间有约束（调用超时 &lt; 租约 &lt; 队列锁时长的一半，等等），不满足时 api 与 worker 拒绝启动并指出违反的是哪一条。
@@ -339,7 +343,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 | `2007` | 同一个提交编号被用于不同的内容 |
 | `2008` | 申请人没有所属部门 |
 | `2009` | 导出行数超过上限 |
-| `2010` | 当前用户待处理/进行中工单数量达到配额上限 |
+| `2010` | 当前用户待审批（`PENDING_APPROVAL`）工单数量达到配额上限 |
 
 </details>
 
@@ -354,7 +358,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 | 尝试 | 一轮之内对开通接口的一次实际调用；每轮最多自动尝试 3 次 |
 | 租约 | worker 调用开通接口之前在数据库里抢占的独占标记，带到期时间与唯一令牌，保证同一轮次同一时刻只有一个执行者 |
 | 对账器 | worker 里的定时任务，按数据库状态找出停滞的轮次，补投任务或把它置为失败 |
-| 开通接口与模拟云 | 开通接口指 worker 调用的“创建实例”接口；本仓库由 api 进程内的模拟云模块实现，支持幂等键与四种故障模式 |
+| 开通接口与模拟云 | 开通接口指 worker 调用的“创建实例”接口；本仓库由 api 进程内的模拟云模块实现，支持幂等键与六种模式（含五种故障模式）；生产也可切换 `http` 外部驱动 |
 | worker | 独立的执行进程，界面上显示为“执行器” |
 
 ### 问题、做法与验证
@@ -363,7 +367,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 
 | 关注的问题 | 做法 | 如何验证 |
 | --- | --- | --- |
-| **越权访问** | 数据范围（本人 / 本部门 / 全部）由服务端从数据库解析角色与部门：列表与导出在 SQL 层按范围过滤，详情与各项写操作先取工单再按同一规则判定。范围外与不存在统一返回 `2001`，不泄露存在性；判定顺序是范围、身份、状态、轮次 | 按路由的越权表（`backend/test/support/route-table.ts`）：集成测试核对控制器上的每条路由与访问方式都在表里；API 验收对运行中的 api 逐条按匿名、员工、主管、审计员、管理员与跨部门主管请求（98 个用例）；E2E 直接访问他部门工单详情 |
+| **越权访问** | 数据范围（本人 / 本部门 / 全部）由服务端从数据库解析角色与部门：列表与导出在 SQL 层按范围过滤，详情与各项写操作先取工单再按同一规则判定。范围外与不存在统一返回 `2001`，不泄露存在性；判定顺序是范围、身份、状态、轮次 | 按路由的越权表（`backend/test/support/route-table.ts`）：集成测试核对控制器上的每条路由与访问方式都在表里；API 验收对运行中的 api 按 19 条路由逐角色（匿名、员工、主管、审计员、管理员与跨部门主管）请求（102 个权限用例，含分页回归共 103 条）；E2E 直接访问他部门工单详情 |
 | **重复提交** | `(申请人, clientRequestId)` 唯一键，加规范化载荷的 SHA-256：同键同内容返回首单，同键不同内容返回 `2007` | 集成测试：并发 20 次提交只生成 1 张工单与 1 条提交事件；API 验收经真实 HTTP 复验同一场景 |
 | **并发审批** | 所有状态迁移都是带条件的单条 `UPDATE`，影响 0 行即按当前状态解释冲突：用户操作以状态加 `version` 为条件（重试以当前轮次为条件），worker 与对账器的回写以“仍处于本轮开通中”为条件。审批记录按工单唯一 | 集成测试：两名主管并发 10 次同意夹杂 2 次驳回，恰好 1 次生效；API 验收经真实 HTTP 复验 |
 | **重复消息与重复开通** | 三道防线：固定 jobId 去重；执行前以数据库时间抢占带唯一令牌的租约；开通接口按工单幂等键只创建一台实例 | API 验收：对已开通的轮次重复投递（同 jobId 与不同 jobId），不新增尝试与实例。集成测试：两个执行服务并发处理同一轮次，只有一个抢到租约并调用开通接口；同一幂等键只创建一台实例 |
@@ -373,7 +377,7 @@ scripts/devenv.sh exec "cd backend && pnpm exec jest resource-ticket.config"   #
 | **Redis 故障** | 入队与对账补投都有等待上限（默认 3 秒）；入队失败不回滚业务，写事件后由对账器补投 | `redis-fault-test`：停机、挂起、撤销脚本权限三种注入。对账器持有行锁的情况：修复前，采样窗口结束时锁仍未释放，已持续 23 秒以上；修复后每次约 3.4 至 3.9 秒后回滚，即等待上限加事务开销（单环境两轮观测） |
 | **时钟不一致** | 租约与下次自动尝试的时间都由数据库时间写入和比较 | 集成测试把应用时钟拨快 10 分钟，下次尝试时间仍按数据库时间落库 |
 | **配置误用** | 启动时校验时序不变量（调用超时 &lt; 租约 &lt; 队列锁时长的一半，等等），不满足即拒绝启动；生产环境开启模拟云同样拒绝启动 | 配置单测；关键用例做过变异检查（去掉保护后用例失败） |
-| **前端一致性与可访问性** | 详情页按请求序号丢弃先发后到的旧响应；页面元数据加载失败可页内恢复，重试后键盘焦点落到约定位置，并通过 `aria-live` 区域播报结果 | E2E 含详情页并发刷新与元数据恢复两组用例，前端单测覆盖移焦与播报逻辑；全部 11 个 E2E 用例在 Chromium、Firefox、WebKit 上通过 |
+| **前端一致性与可访问性** | 详情页按请求序号丢弃先发后到的旧响应；页面元数据加载失败可页内恢复，重试后键盘焦点落到约定位置，并通过 `aria-live` 区域播报结果 | E2E 含详情页并发刷新与元数据恢复两组用例，前端单测覆盖移焦与播报逻辑；14 个 E2E 用例在 Chromium 复核通过（计划 002 首批 11 个用例完成 Chromium、Firefox、WebKit 三引擎验证） |
 
 “一张工单最多只开通一次”有一个前提：开通接口支持幂等键。本仓库用模拟云实现并验证了这一点。
 
@@ -492,7 +496,7 @@ sequenceDiagram
 | --- | --- |
 | [`backend/`](backend) | NestJS 后端：上游 nest-admin 加本项目模块 |
 | [`backend/src/modules/resource-ticket/`](backend/src/modules/resource-ticket) | 工单域：领域规则、实体、命令 / 查询 / 导出服务、开通队列、worker 执行服务与对账器 |
-| [`backend/src/modules/mock-cloud/`](backend/src/modules/mock-cloud) | 模拟云：开通接口的本地实现，带幂等与四种故障模式 |
+| [`backend/src/modules/mock-cloud/`](backend/src/modules/mock-cloud) | 模拟云：开通接口的本地实现，带幂等与六种模式（含五种故障模式） |
 | [`backend/src/worker.ts`](backend/src/worker.ts) | worker 进程入口 |
 | [`backend/src/migrations/`](backend/src/migrations) | 建表迁移与结构性种子迁移 |
 | [`backend/test/`](backend/test) | 集成测试、API 验收、崩溃恢复与故障注入的阶段脚本 |
@@ -558,7 +562,9 @@ sequenceDiagram
 | [生产标准补齐报告][doc-prod-report] | 计划 003 生产就绪补齐与 U15 上线前清单验证记录 |
 | [工程化基准实测报告][doc-metrics-report] | 并发 1/5/10 幂等提交与异步开通端到端 P50/P95、RPS 与内存实测 |
 | [上线前检查表][doc-checklist] | 安全、可观测、备份恢复与免费云适配上线检查项 |
+| [公有云与免费层部署调研][doc-cloud-research] | Render / Railway / Fly.io / Koyeb / TiDB / Upstash 条款核查与成本拆解 |
 | [演示指南与操作流][doc-demo] | 端到端故障恢复与 CLI 演练步骤及脱敏终端回放 |
+| [简历亮点与成果提炼][doc-resume-shine] | 三分类（已验证/受限条件/未来目标）成果台账与技术要点 |
 
 ## 贡献
 
@@ -612,4 +618,6 @@ sequenceDiagram
 [doc-prod-report]: docs/validation/2026-11-28-production-readiness-test-report.md
 [doc-metrics-report]: docs/validation/2026-12-01-engineering-metrics-report.md
 [doc-checklist]: docs/operations/pre-launch-checklist.md
+[doc-cloud-research]: docs/operations/cloud-deployment-research.md
 [doc-demo]: docs/deliverables/demo-walkthrough.md
+[doc-resume-shine]: docs/deliverables/resume-shine.md

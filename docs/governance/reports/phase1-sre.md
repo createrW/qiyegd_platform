@@ -4,7 +4,7 @@
 - **审计状态**：COMPLETED（只读审计完成）
 - **基线 SHA**：`95a8e4e752321e993395ba4c22b7e4b60fe2f119`
 - **工作目录与分支**：`/Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration`（分支 `feat/engineering-delivery`）
-- **实际修改文件**：仅新建 [`docs/governance/reports/phase1-sre.md`](file:///Users/zy/Project/kaifa_1127/qiyegd_platform/.spec-first/workspace/integration/docs/governance/reports/phase1-sre.md)
+- **实际修改文件**：仅新建 [`docs/governance/reports/phase1-sre.md`](./phase1-sre.md)
 - **只读运行环境核实**：已通过 `DOCKER_CONTEXT=colima-qiyegd docker ps -a` 核实当前 Colima VM 中同时存在主仓库默认栈 `qiyegd-*`（`qiyegd-mysql-1` `127.0.0.1:13307->3306`、`qiyegd-redis-1` `127.0.0.1:16379->6379`、`qiyegd-api-1` `127.0.0.1:7001->7001`、`qiyegd-web-1` `127.0.0.1:8088->8088`、`qiyegd-worker-10`、`qiyegd-dev-1`）及只读审计栈 `audit-qiyegd-20261129-*`（未绑定宿主机端口）。所有审计结论均基于只读文件核查与只读容器状态观测，未改动任何容器或 VM 状态。
 
 ---

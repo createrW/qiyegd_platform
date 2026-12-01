@@ -63,7 +63,7 @@
 | 备份与无损恢复耗时 | MySQL+Redis 全量备份 **1 秒**（`SHA256SUMS` 5/5 OK），`restore` 恢复 **2 秒**（4 张核心表 100% 一致） | `phase7-prod-recovery.md` |
 | 外部加密 HTTP Provider 开通延迟 | 生产态 AES-256-GCM 解密 + SSRF 校验 + 受控 HTTP 桩：**`p50 = 54 ms`** | `phase7-prod-recovery.md` |
 | 慢响应/取消 IO 释放与分类 | Slowloris 200 头后慢字节挂起在 `providerTimeoutMs`（250ms 单测）内真正 `AbortController` 断连释放 socket 并归类为 `PROVIDER_TIMEOUT` | `http-cloud-provider.client.spec.ts` |
-| 安全与越权负向拦截率 | 按路由越权矩阵 **98/98** 全部精准拦截/放行（`authz-matrix.acc-spec.ts`）；SSRF 元数据 `169.254.169.254` / DNS Rebinding / 重定向 / AES-GCM 篡改拦截单测 **100%** 通过 | `phase5-gate.md`、`ssrf-guard.spec.ts` |
+| 安全与越权负向拦截率 | 按路由越权矩阵 **102/102**（19 条路由全角色 + 7 个跨部门场景，含分页回归共 **103/103**）全部精准拦截/放行（`authz-matrix.acc-spec.ts`）；SSRF 元数据 `169.254.169.254` / DNS Rebinding / 重定向 / AES-GCM 篡改拦截单测 **100%** 通过 | `phase5-gate.md`、`ssrf-guard.spec.ts` |
 | 故障恢复收敛观测 | Worker `SIGTERM` 优雅等待在途 5s 尝试后以 `143` 退出，重启后 `42 ms` 完成开通；`docker stop -t 1` 强杀（`137`）重启后 `9980 ms` 内对账收敛 | `phase5-gate.md` |
 
 ---

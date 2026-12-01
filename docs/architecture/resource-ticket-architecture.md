@@ -216,7 +216,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 
 模拟云接口（仅 `MOCK_CLOUD_ENABLED=true` 时注册；`NODE_ENV=production` 时开启会使 api 与 worker 拒绝启动，内部令牌头 `x-mock-cloud-token`，跳过 JWT 与限流，返回厂商风格原始 JSON 与真实 HTTP 状态）：`POST /api/mock-cloud/v1/instances`。
 
-业务码（追加在上游 `ErrorEnum`）：2001 不存在或无权访问、2002 状态已变化、2003 内容已被更新（版本或轮次过期）、2004 无权执行、2005 不能审批本人、2006 重试次数已达上限、2007 提交编号用于不同内容、2008 申请人无部门、2009 导出超过上限、2010 待处理工单超出配额上限。
+业务码（追加在上游 `ErrorEnum`）：2001 不存在或无权访问、2002 状态已变化、2003 内容已被更新（版本或轮次过期）、2004 无权执行、2005 不能审批本人、2006 重试次数已达上限、2007 提交编号用于不同内容、2008 申请人无部门、2009 导出超过上限、2010 待审批（PENDING_APPROVAL）工单超出配额上限。
 
 ## 12. 前端
 
@@ -281,7 +281,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
 | 区域 | 内容 | 行数 |
 | --- | --- | --- |
 | `backend/src/modules/resource-ticket/` | 领域规则（状态机、范围、动作资格、重试判定、CSV、载荷哈希）、实体、DTO、命令/查询/导出/事件服务、开通队列、worker 执行服务、处理器、对账器、心跳、控制器 | 42 个源文件 +3345，另有 8 个单测文件 +476 |
-| `backend/src/modules/mock-cloud/` | 模拟云接口（幂等、四种模式、令牌守卫、请求日志） | 9 个文件，+381 |
+| `backend/src/modules/mock-cloud/` | 模拟云接口（幂等、初始四种模式并由计划 003 扩展至六种、令牌守卫、请求日志） | 9 个文件，+381 |
 | `backend/src/worker.ts`、`worker.module.ts`、`migrations/*` | worker 入口与根模块、建表与种子迁移 | 4 个文件，+193 |
 | `backend/scripts/` | 演示账号种子、演示工单脚本 | 2 个文件，+224 |
 | `backend/test/` | 集成测试、API 验收、崩溃恢复与故障注入的阶段脚本、测试辅助 | 25 个文件，+3860 |
@@ -324,7 +324,7 @@ worker 每 5 秒写 `res:worker:heartbeat:<主机名:pid:随机串>`（15 秒过
    - `security/ssrf-guard.ts`：拦截内网/环回/链路本地与云元数据（`169.254.0.0/16`、`fd00:ec2::254` 等），配合自定义 `lookup(all:true)` 防 DNS 重绑定与重定向绕过。
    - `worker/http-cloud-provider.client.ts`：受控外部 HTTP 开通驱动（`RES_PROVIDER_DRIVER=mock|http`），强制墙钟总超时、64KB 响应上限、禁止重定向与严格 schema 校验。
    - `domain/csv.ts`：增强前置空白及控制字符后的公式前缀转义；`ticket.controller.ts#export` 添加 `X-Content-Type-Options: nosniff`。
-   - `ticket-command.service.ts`：新增单用户未结束工单配额（`RES_MAX_PENDING_PER_USER`，默认 50，超限抛业务码 `2010`）与结构化 `ResLog` 日志。
+   - `ticket-command.service.ts`：新增单用户待审批（`PENDING_APPROVAL`）工单配额（`RES_MAX_PENDING_PER_USER`，默认 50，超限抛业务码 `2010`）与结构化 `ResLog` 日志。
 2. **可观测与前端生命周期收口**：
    - `observability/res-metrics.service.ts` 与 `GET /api/res/ops/metrics`：提供核心业务计数器、worker 最近一次对账统计及进程内存快照。
    - 前端 `useLatestListRequest.ts` 与页面组件增加切换请求取消与卸载清理（`AbortController` + 序号去重）。
