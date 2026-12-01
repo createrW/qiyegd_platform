@@ -15,6 +15,6 @@
 | **T4-BE** | Phase 4 | `backend-concurrency` | T4-SEC（或契约接口就绪并行后集成） | `backend/src/modules/resource-ticket/worker/*`, `resource-ticket.config*`, `resource-ticket.module.ts`, `ops/res-metrics*`, `ops/ops.controller.ts`, `ticket.controller.ts`, `services/ticket-command.service.ts`, `domain/retry-policy*`, `backend/test/**` | **MERGED** |
 | **T4-UX** | Phase 4 | `ux-integration` | T3-VERIFY | `frontend/src/views/resource-ticket/**`, `frontend/tests/**`, `examples/*` | **MERGED** |
 | **T4-SRE** | Phase 4 | `sre-delivery` | T3-VERIFY | `deploy/**`, `scripts/deploy.sh`, `benchmark/*`, `docs/operations/pre-launch-checklist.md`, `docs/operations/cloud-deployment-research.md` | **MERGED** |
-| **T5-GATE** | Phase 5–6 | `qa-eval-reviewer` | T4-* | 全门禁、反例与统一候选 SHA 复审 -> `docs/governance/reports/phase5-gate.md` | **READY** |
-| **T7-DELIVER** | Phase 7 | 主控 + `sre-delivery` + `ux-integration` | T5-GATE | 生产演练、备份恢复、实测 Metrics、图与 Demo、`resume_shine`、文档同步 | **TODO** |
+| **T5-GATE** | Phase 5–6 | `qa-eval-reviewer` | T4-* | 全门禁、反例与统一候选 SHA 复审 -> `docs/governance/reports/phase5-gate.md` | **ACCEPTED** |
+| **T7-DELIVER** | Phase 7 | 主控 + `sre-delivery` + `ux-integration` | T5-GATE | 生产演练、备份恢复、实测 Metrics、图与 Demo、`resume_shine`、文档同步 | **RUNNING** |
 | **T8-SIGNOFF** | Phase 8 | `qa-eval-reviewer` + 主控 | T7-DELIVER | 最终用户视角独立复查与签收 -> `docs/governance/reports/phase8-signoff.md` | **TODO** |
