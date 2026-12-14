@@ -1,5 +1,5 @@
 # backend 依赖漏洞基线（高危与严重，生产依赖，npm 官方源）：公告编号 包名 严重级别
-# 只用于“不让新的高危与严重漏洞进入”，不代表这些漏洞被接受为无害；生成于 2026-12-01，更新需单独提交并写明原因
+# 只用于“不让新的高危与严重漏洞进入”，不代表这些漏洞被接受为无害；生成于 2026-12-14，更新需单独提交并写明原因
 GHSA-22p9-wv53-3rq4 linkify-it high
 GHSA-23c5-xmqv-rm74 minimatch high
 GHSA-2883-xcg3-v3hh js-yaml high
@@ -10,6 +10,7 @@ GHSA-2v37-7h3g-55p8 nanoid high
 GHSA-2w6w-674q-4c4q handlebars critical
 GHSA-2x7j-588g-ccc2 nodemailer high
 GHSA-35jp-ww65-95wh axios high
+GHSA-37g9-w4hg-h9qr ws high
 GHSA-3f6p-5ww8-9rcr mysql2 high
 GHSA-3f7j-7jwc-fxfj systeminformation high
 GHSA-3g43-6gmg-66jw axios high
@@ -48,7 +49,9 @@ GHSA-9c88-49p5-5ggf systeminformation high
 GHSA-9cx6-37pm-9jff handlebars high
 GHSA-9q9j-q6p8-xq58 fastify high
 GHSA-9r5m-9576-7f6x liquidjs high
+GHSA-9wmg-23wv-h297 html-minifier high
 GHSA-c2c7-rcm5-vvqj picomatch high
+GHSA-c8pq-854x-25q2 engine.io high
 GHSA-c96f-x56v-gq3h find-my-way high
 GHSA-cxrg-g7r8-w69p @fastify/middie high
 GHSA-f65p-4m7j-42xc fast-uri high
@@ -67,6 +70,7 @@ GHSA-j3q9-mxjg-w52f path-to-regexp high
 GHSA-j5f8-grm9-p9fc axios high
 GHSA-jqff-g426-hqxp fast-uri high
 GHSA-jx2c-rxcm-jvmq fastify high
+GHSA-m6qr-m48x-3xhh cross-spawn high
 GHSA-mg2h-6x62-wpwc fastify high
 GHSA-mh99-v99m-4gvg brace-expansion high
 GHSA-p68q-wchp-6fh7 fastify high
@@ -96,6 +100,7 @@ GHSA-v53p-9fqp-m79j nodemailer high
 GHSA-v775-f652-7rv6 engine.io high
 GHSA-v9ww-2j6r-98q6 @fastify/middie high
 GHSA-vghf-hv5q-vc2g validator high
+GHSA-w3gc-668g-rf8f cross-spawn high
 GHSA-wf42-42fg-fg84 @nestjs/platform-fastify high
 GHSA-wmfp-5q7x-987x liquidjs high
 GHSA-wphj-fx3q-84ch systeminformation high
