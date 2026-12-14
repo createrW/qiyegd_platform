@@ -2,25 +2,25 @@
   <div ref="root">
     <MetaLiveRegion :message="announcement" />
     <!-- “新建申请”不可用时，页面信息恢复后的焦点回退到这里 -->
-    <div tabindex="-1" aria-label="我的申请" data-testid="my-table-region">
+    <div tabindex="-1" aria-label="My Requests" data-testid="my-table-region">
       <DynamicTable
         row-key="id"
-        header-title="我的申请"
-        title-tooltip="提交后由本部门主管审批，审批通过后系统自动开通（模拟云接口）。"
+        header-title="My Requests"
+        title-tooltip="Requests are routed to your department manager for approval and provisioned asynchronously once approved."
         :data-request="loadTableData"
         :columns="columns"
         :scroll="{ x: 1600 }"
-        :locale="{ emptyText: '还没有申请，点击“新建申请”提交第一张工单' }"
+        :locale="{ emptyText: 'No requests yet. Click &quot;New Request&quot; to submit your first VM ticket.' }"
       >
         <template #toolbar>
-          <a-tooltip v-if="metaError || retrying" title="获取提交资格失败，重新加载后才能新建申请">
+          <a-tooltip v-if="metaError || retrying" title="Failed to load submission eligibility. Reload to create a request.">
             <a-button :loading="metaLoading" data-testid="meta-reload" @click="retry">
-              <Icon icon="ant-design:reload-outlined" /> 重新加载
+              <Icon icon="ant-design:reload-outlined" /> Reload
             </a-button>
           </a-tooltip>
           <a-tooltip v-else-if="submitDisabledReason" :title="submitDisabledReason">
             <a-button type="primary" disabled data-testid="new-ticket">
-              <Icon icon="ant-design:plus-outlined" /> 新建申请
+              <Icon icon="ant-design:plus-outlined" /> New Request
             </a-button>
           </a-tooltip>
           <a-button
@@ -29,7 +29,7 @@
             data-testid="new-ticket"
             @click="actions.openSubmit()"
           >
-            <Icon icon="ant-design:plus-outlined" /> 新建申请
+            <Icon icon="ant-design:plus-outlined" /> New Request
           </a-button>
         </template>
       </DynamicTable>
@@ -84,7 +84,7 @@
   const columns: TicketColumn[] = [
     ...ticketColumns({ onOpenDetail: actions.openDetail, expiryWarningDays: () => meta.value?.expiryWarningDays }),
     {
-      title: '操作',
+      title: 'Actions',
       dataIndex: 'ACTION',
       width: 280,
       fixed: 'right',

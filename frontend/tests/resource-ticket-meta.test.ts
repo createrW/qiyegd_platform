@@ -186,7 +186,7 @@ describe('重试后的移焦与播报（计划 002 KTD5）', () => {
 
 describe('审批队列空态文案（计划 002 R5）', () => {
   it('元数据加载失败时不把空列表说成“暂无待审批的申请”', () => {
-    expect(approvalEmptyText(undefined, true)).toBe('无法确认审批范围，请重新加载');
+    expect(approvalEmptyText(undefined, true)).toBe('Unable to verify approval scope. Please reload.');
   });
 
   it('元数据尚未返回且没有失败时沿用通用文案', () => {
@@ -194,9 +194,9 @@ describe('审批队列空态文案（计划 002 R5）', () => {
   });
 
   it('部门主管（数据范围 DEPT）显示“暂无待审批的申请”，其他范围提示仅部门主管有审批待办', () => {
-    expect(approvalEmptyText({ scope: 'DEPT' }, false)).toBe('暂无待审批的申请');
-    expect(approvalEmptyText({ scope: 'ALL' }, false)).toBe('仅部门主管有审批待办');
-    expect(approvalEmptyText({ scope: 'SELF' }, false)).toBe('仅部门主管有审批待办');
+    expect(approvalEmptyText({ scope: 'DEPT' }, false)).toBe('No requests pending approval');
+    expect(approvalEmptyText({ scope: 'ALL' }, false)).toBe('Only department managers have approval tasks');
+    expect(approvalEmptyText({ scope: 'SELF' }, false)).toBe('Only department managers have approval tasks');
   });
 
   it('已有元数据时，失败标记不改变文案（以已加载的范围为准）', () => {

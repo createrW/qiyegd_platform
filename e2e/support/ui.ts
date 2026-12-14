@@ -12,12 +12,12 @@ import { captchaAnswer } from './redis'
 export const EVIDENCE_DIR = process.env.E2E_EVIDENCE_DIR ?? path.resolve(__dirname, '../test-results/evidence')
 
 export const STATUS_LABELS: Record<string, string> = {
-  PENDING_APPROVAL: '待审批',
-  REJECTED: '已驳回',
-  WITHDRAWN: '已撤回',
-  PROVISIONING: '开通中',
-  PROVISIONED: '已开通',
-  PROVISION_FAILED: '开通失败',
+  PENDING_APPROVAL: 'Pending Approval',
+  REJECTED: 'Rejected',
+  WITHDRAWN: 'Withdrawn',
+  PROVISIONING: 'Provisioning',
+  PROVISIONED: 'Provisioned',
+  PROVISION_FAILED: 'Provisioning Failed',
 }
 
 /** antd 会在两个汉字的按钮文字中间插入空格，按钮名用宽松匹配 */
@@ -33,8 +33,8 @@ export async function loginUI(page: Page, username: string, password: string = D
   const answer = await captchaAnswer(captcha.data.id)
   await page.getByPlaceholder('admin').fill(username)
   await page.getByPlaceholder('a123456').fill(password)
-  await page.getByPlaceholder('验证码').fill(answer)
-  await page.getByRole('button', { name: buttonName('登录') }).click()
+  await page.getByPlaceholder('Verification code').fill(answer)
+  await page.getByRole('button', { name: buttonName('Sign In') }).click()
   // 布局与首页是懒加载的路由组件，要等它们经 vite dev 加载完，地址才会离开登录页；每个用例又都是没有缓存的新浏览器上下文。
   // 宿主机负载高时这一步出现过 30 秒没完成的情况（当时登录接口 3 秒内就已返回），所以与上面的首次加载用同一档等待
   await page.waitForURL(url => !url.hash.startsWith('#/login'), { timeout: 90_000 })
@@ -68,10 +68,10 @@ export async function chooseOption(page: Page, scope: Locator, label: string, op
 }
 
 export async function fillTicketForm(page: Page, dialog: Locator, content: { spec: string, osImage: string, days: number, purpose: string }): Promise<void> {
-  await chooseOption(page, dialog, '规格', content.spec)
-  await chooseOption(page, dialog, '操作系统镜像', content.osImage)
-  await formItem(dialog, '使用天数').locator('input').fill(String(content.days))
-  await formItem(dialog, '用途说明').locator('textarea').fill(content.purpose)
+  await chooseOption(page, dialog, 'Instance Size', content.spec)
+  await chooseOption(page, dialog, 'OS Image', content.osImage)
+  await formItem(dialog, 'Duration').locator('input').fill(String(content.days))
+  await formItem(dialog, 'Purpose').locator('textarea').fill(content.purpose)
 }
 
 /** 表格中某张工单所在的行 */

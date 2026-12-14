@@ -2,11 +2,11 @@
   <div ref="root">
     <MetaLiveRegion :message="announcement" />
     <!-- 页面信息恢复后焦点落到这里；简短的 aria-label 让读屏只读出区域名而不是整张表 -->
-    <div tabindex="-1" aria-label="审批队列" data-testid="approval-table-region">
+    <div tabindex="-1" aria-label="Approval Queue" data-testid="approval-table-region">
       <DynamicTable
         row-key="id"
-        header-title="审批队列"
-        title-tooltip="本部门其他成员提交、等待审批的申请；同意后系统自动开通。"
+        header-title="Approval Queue"
+        title-tooltip="Pending requests submitted by other members of your department, ordered oldest-first."
         :data-request="loadTableData"
         :columns="columns"
         :scroll="{ x: 1600 }"
@@ -15,10 +15,10 @@
         <template #toolbar>
           <a-tooltip
             v-if="metaError || retrying"
-            title="未能确认当前账号的审批范围；列表与审批操作不受影响，重新加载后可确认"
+            title="Unable to verify approval scope; queue listing and approval actions remain available. Reload to retry."
           >
             <a-button :loading="metaLoading" data-testid="meta-reload" @click="retry">
-              <Icon icon="ant-design:reload-outlined" /> 重新加载
+              <Icon icon="ant-design:reload-outlined" /> Reload
             </a-button>
           </a-tooltip>
         </template>
@@ -71,7 +71,7 @@
     ...ticketColumns({ onOpenDetail: actions.openDetail, showApplicant: true, statusFilter: false, showExpiry: false }),
     // 计划 003 KTD7：队列由服务端按等待时长排好（等得最久的在前），这里只显示时长，不在当前页内重排
     {
-      title: '已等待',
+      title: 'Waiting',
       dataIndex: 'waiting',
       width: 120,
       hideInSearch: true,
@@ -85,9 +85,9 @@
         ),
     },
     {
-      title: '操作',
+      title: 'Actions',
       dataIndex: 'ACTION',
-      width: 200,
+      width: 210,
       fixed: 'right',
       actions: ({ record }) => actions.rowActions(record, 'approval'),
     },

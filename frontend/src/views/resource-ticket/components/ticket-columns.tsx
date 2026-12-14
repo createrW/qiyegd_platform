@@ -35,7 +35,7 @@ export interface TicketColumnOptions {
 export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
   const columns: TicketColumn[] = [
     {
-      title: '编号',
+      title: 'ID',
       dataIndex: 'id',
       width: 80,
       hideInSearch: true,
@@ -50,19 +50,19 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
   if (options.showApplicant) {
     columns.push(
       {
-        title: '申请人',
+        title: 'Requester',
         dataIndex: 'applicantName',
         searchField: 'applicant',
-        width: 100,
-        formItemProps: { componentProps: { placeholder: '姓名关键字' } },
+        width: 115,
+        formItemProps: { componentProps: { placeholder: 'Name keyword' } },
       },
-      { title: '申请部门', dataIndex: 'applicantDeptName', width: 140, hideInSearch: true },
+      { title: 'Department', dataIndex: 'applicantDeptName', width: 150, hideInSearch: true },
     );
   }
 
   if (options.departments) {
     columns.push({
-      title: '部门',
+      title: 'Department',
       dataIndex: 'applicantDeptId',
       searchField: 'deptId',
       hideInTable: true,
@@ -70,7 +70,7 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
         component: 'Select',
         componentProps: {
           allowClear: true,
-          placeholder: '全部部门',
+          placeholder: 'All departments',
           options: options.departments.map((dept) => ({ label: dept.name, value: dept.id })),
         },
       },
@@ -79,22 +79,22 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
 
   columns.push(
     {
-      title: '规格',
+      title: 'Size',
       dataIndex: 'spec',
-      width: 100,
+      width: 135,
       hideInSearch: true,
       customRender: ({ record }) => specLabel(record.spec),
     },
     {
-      title: '镜像',
+      title: 'OS Image',
       dataIndex: 'osImage',
       width: 130,
       hideInSearch: true,
       customRender: ({ record }) => osImageLabel(record.osImage),
     },
-    { title: '天数', dataIndex: 'durationDays', width: 70, hideInSearch: true },
+    { title: 'Days', dataIndex: 'durationDays', width: 70, hideInSearch: true },
     {
-      title: '用途说明',
+      title: 'Purpose',
       dataIndex: 'purpose',
       width: 220,
       hideInSearch: true,
@@ -106,18 +106,18 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
       ),
     },
     {
-      title: '状态',
+      title: 'Status',
       dataIndex: 'status',
-      width: 110,
+      width: 155,
       hideInSearch: options.statusFilter === false,
       customRender: ({ record }) => <TicketStatusTag status={record.status} />,
       formItemProps: {
         component: 'Select',
-        componentProps: { allowClear: true, placeholder: '全部状态', options: TICKET_STATUS_OPTIONS },
+        componentProps: { allowClear: true, placeholder: 'All statuses', options: TICKET_STATUS_OPTIONS },
       },
     },
     {
-      title: '轮次',
+      title: 'Round',
       dataIndex: 'currentRound',
       width: 80,
       hideInSearch: true,
@@ -126,12 +126,11 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
     },
   );
 
-  // 计划 003 KTD6：只对已开通的工单显示；列表不轮询，剩余天数按渲染时的当前时间计算
   if (options.showExpiry !== false) {
     columns.push({
-      title: '到期',
+      title: 'Expiration',
       dataIndex: 'expiresAt',
-      width: 180,
+      width: 185,
       hideInSearch: true,
       customRender: ({ record }) => {
         if (record.status !== 'PROVISIONED' || !record.expiresAt) return '-';
@@ -139,7 +138,7 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
         const info = expiryOf(record.expiresAt, Date.now(), warningDays);
         const tag = info.state === 'soon' || info.state === 'expired' ? EXPIRY_TAG_META[info.state] : null;
         return (
-          <Tooltip title={`到期时间：${formatToDateTime(record.expiresAt)}`}>
+          <Tooltip title={`Expires at: ${formatToDateTime(record.expiresAt)}`}>
             <span class="whitespace-nowrap" data-testid={`expiry-${record.id}`}>
               {tag ? <Tag color={tag.color}>{tag.label}</Tag> : null}
               {info.state === 'expired' ? null : expiryText(info)}
@@ -152,21 +151,21 @@ export function ticketColumns(options: TicketColumnOptions): TicketColumn[] {
 
   columns.push(
     {
-      title: '最近错误',
+      title: 'Last Error',
       dataIndex: 'lastErrorCode',
-      width: 190,
+      width: 210,
       hideInSearch: true,
       customRender: ({ record }) =>
         record.lastErrorCode ? (
           <Tooltip title={record.lastErrorMessage}>
-            <span class="text-red-500">{record.lastErrorCode}</span>
+            <span class="whitespace-nowrap text-red-500">{record.lastErrorCode}</span>
           </Tooltip>
         ) : (
           '-'
         ),
     },
     {
-      title: '提交时间',
+      title: 'Submitted At',
       dataIndex: 'submittedAt',
       searchField: 'submittedRange',
       width: 170,

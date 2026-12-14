@@ -384,7 +384,7 @@ describe('resource-ticket 异步竞态与组件卸载清理', () => {
       pendingResolve.resolve(META_ALL);
       await flush();
       expect(onUpdate1).not.toHaveBeenCalled();
-      expect(first.container.textContent).not.toContain('执行器在线');
+      expect(first.container.textContent).not.toContain('Worker Online');
 
       const pendingReject = deferred<TicketMeta>();
       let signal2: AbortSignal | undefined;
@@ -472,12 +472,12 @@ describe('resource-ticket 异步竞态与组件卸载清理', () => {
       req2.resolve(makeDetail(42, { status: 'PROVISIONED', terminal: true }));
       await flush();
       await nextTick();
-      expect(container.querySelector('[data-testid="ticket-status"]')?.textContent).toContain('已开通');
+      expect(container.querySelector('[data-testid="ticket-status"]')?.textContent).toContain('Provisioned');
 
       req1.resolve(makeDetail(42, { status: 'PENDING_APPROVAL' }));
       await flush();
       await nextTick();
-      expect(container.querySelector('[data-testid="ticket-status"]')?.textContent).toContain('已开通');
+      expect(container.querySelector('[data-testid="ticket-status"]')?.textContent).toContain('Provisioned');
 
       // 再发起第 3 轮并卸载，确认 signal 被中止且晚到的 reject 不触发状态写入
       refreshBtn.click();
@@ -514,7 +514,7 @@ describe('resource-ticket 异步竞态与组件卸载清理', () => {
       await flush();
       await nextTick();
 
-      const loadTickets = mocks.capturedDataRequests.get('全部工单');
+      const loadTickets = mocks.capturedDataRequests.get('All Tickets');
       expect(loadTickets).toBeTypeOf('function');
 
       const p1 = loadTickets!({ page: 1, status: 'PENDING_APPROVAL' });
@@ -575,7 +575,7 @@ describe('resource-ticket 异步竞态与组件卸载清理', () => {
       const myApp = mountComponent(MyPage);
       await flush();
       await nextTick();
-      const loadMine = mocks.capturedDataRequests.get('我的申请');
+      const loadMine = mocks.capturedDataRequests.get('My Requests');
       expect(loadMine).toBeTypeOf('function');
 
       const mp1 = loadMine!({ page: 1, status: 'PENDING_APPROVAL' });
@@ -607,7 +607,7 @@ describe('resource-ticket 异步竞态与组件卸载清理', () => {
       const approvalApp = mountComponent(ApprovalPage);
       await flush();
       await nextTick();
-      const loadApprovals = mocks.capturedDataRequests.get('审批队列');
+      const loadApprovals = mocks.capturedDataRequests.get('Approval Queue');
       expect(loadApprovals).toBeTypeOf('function');
 
       const ap1 = loadApprovals!({ page: 1, applicant: '张三' });

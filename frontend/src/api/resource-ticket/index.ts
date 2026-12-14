@@ -144,6 +144,6 @@ export async function ticketExport(filters: TicketFilters): Promise<ExportOutcom
     const blob: Blob | undefined = error?.response?.data;
     if (blob instanceof Blob)
       return parseExportResponse(blob, String(error.response.headers?.['content-type'] ?? ''));
-    return { kind: 'error', code: null, message: error?.message || '导出失败，请检查网络后重试' };
+    return { kind: 'error', code: null, message: error?.message || 'Export failed. Please check your network and try again.' };
   }
 }

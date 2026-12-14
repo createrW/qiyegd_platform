@@ -3,12 +3,12 @@
     <a-result
       v-if="notFound"
       status="404"
-      title="工单不存在或无权访问"
-      sub-title="该工单可能不在你的数据范围内，或编号有误。"
+      title="Ticket Not Found or Access Denied"
+      sub-title="This ticket may be outside your authorized scope or the ticket ID is invalid."
       data-testid="ticket-not-found"
     >
       <template #extra>
-        <a-button type="primary" @click="goBack">返回</a-button>
+        <a-button type="primary" @click="goBack">Back</a-button>
       </template>
     </a-result>
 
@@ -18,12 +18,12 @@
         class="mb-3"
         type="warning"
         show-icon
-        message="自动刷新已暂停"
-        description="连续多次获取工单状态失败，已停止自动刷新。请检查网络或服务状态后手动刷新。"
+        message="Auto-Refresh Paused"
+        description="Stopped automatic status polling after repeated network failures. Check service connectivity and refresh manually."
         data-testid="poll-paused"
       >
         <template #action>
-          <a-button size="small" type="primary" :loading="loading" @click="manualRefresh">手动刷新</a-button>
+          <a-button size="small" type="primary" :loading="loading" @click="manualRefresh">Refresh Now</a-button>
         </template>
       </a-alert>
 
@@ -31,9 +31,9 @@
         <template v-if="detail">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex flex-wrap items-center gap-3">
-              <span class="text-lg font-semibold">工单 #{{ ticket!.id }}</span>
+              <span class="text-lg font-semibold">Ticket #{{ ticket!.id }}</span>
               <TicketStatusTag :status="ticket!.status" data-testid="ticket-status" />
-              <span v-if="ticket!.currentRound" class="text-gray-500">第 {{ ticket!.currentRound }} / {{ ticket!.roundLimit }} 轮</span>
+              <span v-if="ticket!.currentRound" class="text-gray-500">Round {{ ticket!.currentRound }} / {{ ticket!.roundLimit }}</span>
               <WorkerStatusBadge :provisioning="ticket!.status === 'PROVISIONING'" />
             </div>
             <a-space wrap>
@@ -49,7 +49,7 @@
                 {{ ACTION_LABELS[action] }}
               </a-button>
               <a-button :loading="loading" data-testid="refresh" @click="manualRefresh">
-                <Icon icon="ant-design:reload-outlined" /> 刷新
+                <Icon icon="ant-design:reload-outlined" /> Refresh
               </a-button>
             </a-space>
           </div>
@@ -62,7 +62,7 @@
             class="mt-3"
             type="error"
             show-icon
-            :message="`开通失败：${ticket!.lastErrorCode ?? '未知错误'}`"
+            :message="`Provisioning Failed: ${ticket!.lastErrorCode ?? 'UNKNOWN_ERROR'}`"
             :description="failureDescription"
             data-testid="failure-reason"
           />
@@ -71,8 +71,8 @@
             class="mt-3"
             type="warning"
             show-icon
-            :message="`上次尝试失败：${ticket!.lastErrorCode}`"
-            :description="`${ticket!.lastErrorMessage ?? ''}（系统将自动重试）`"
+            :message="`Previous Attempt Failed: ${ticket!.lastErrorCode}`"
+            :description="`${ticket!.lastErrorMessage ?? ''} (automatic retry scheduled)`"
           />
         </template>
       </a-card>
@@ -80,55 +80,55 @@
       <template v-if="detail">
         <a-row :gutter="[12, 12]" class="mt-3">
           <a-col :xs="24" :xl="14">
-            <a-card title="申请信息" :bordered="false" size="small">
+            <a-card title="Request Details" :bordered="false" size="small">
               <a-descriptions :column="{ xs: 1, sm: 2 }" size="small">
-                <a-descriptions-item label="申请人">{{ ticket!.applicantName }}</a-descriptions-item>
-                <a-descriptions-item label="部门">{{ ticket!.applicantDeptName }}</a-descriptions-item>
-                <a-descriptions-item label="规格">{{ specLabel(ticket!.spec) }}</a-descriptions-item>
-                <a-descriptions-item label="镜像">{{ osImageLabel(ticket!.osImage) }}</a-descriptions-item>
-                <a-descriptions-item label="使用天数">{{ ticket!.durationDays }} 天</a-descriptions-item>
-                <a-descriptions-item label="提交时间">{{ formatTimeOrDash(ticket!.submittedAt) }}</a-descriptions-item>
-                <a-descriptions-item label="用途说明" :span="2">
+                <a-descriptions-item label="Requester">{{ ticket!.applicantName }}</a-descriptions-item>
+                <a-descriptions-item label="Department">{{ ticket!.applicantDeptName }}</a-descriptions-item>
+                <a-descriptions-item label="Instance Size">{{ specLabel(ticket!.spec) }}</a-descriptions-item>
+                <a-descriptions-item label="OS Image">{{ osImageLabel(ticket!.osImage) }}</a-descriptions-item>
+                <a-descriptions-item label="Duration">{{ ticket!.durationDays }} days</a-descriptions-item>
+                <a-descriptions-item label="Submitted At">{{ formatTimeOrDash(ticket!.submittedAt) }}</a-descriptions-item>
+                <a-descriptions-item label="Purpose" :span="2">
                   <span class="whitespace-pre-wrap break-all">{{ ticket!.purpose }}</span>
                 </a-descriptions-item>
               </a-descriptions>
             </a-card>
           </a-col>
           <a-col :xs="24" :xl="10">
-            <a-card title="实例信息" :bordered="false" size="small" class="mb-3">
+            <a-card title="Instance Details" :bordered="false" size="small" class="mb-3">
               <a-descriptions v-if="ticket!.instanceId" :column="1" size="small">
-                <a-descriptions-item label="实例 ID">
+                <a-descriptions-item label="Instance ID">
                   <span data-testid="instance-id">{{ ticket!.instanceId }}</span>
                 </a-descriptions-item>
-                <a-descriptions-item label="内网 IP">{{ ticket!.instanceIp }}</a-descriptions-item>
-                <a-descriptions-item label="完成时间">{{ formatTimeOrDash(ticket!.finishedAt) }}</a-descriptions-item>
-                <a-descriptions-item v-if="ticket!.expiresAt" label="到期时间">
+                <a-descriptions-item label="Private IP">{{ ticket!.instanceIp }}</a-descriptions-item>
+                <a-descriptions-item label="Provisioned At">{{ formatTimeOrDash(ticket!.finishedAt) }}</a-descriptions-item>
+                <a-descriptions-item v-if="ticket!.expiresAt" label="Expires At">
                   <span data-testid="expires-at">{{ expiryLabel }}</span>
                 </a-descriptions-item>
               </a-descriptions>
-              <a-empty v-else :image="simpleImage" description="尚未开通" />
+              <a-empty v-else :image="simpleImage" description="Not provisioned yet" />
             </a-card>
-            <a-card title="审批记录" :bordered="false" size="small">
+            <a-card title="Approval Record" :bordered="false" size="small">
               <a-descriptions v-if="detail.approval" :column="1" size="small">
-                <a-descriptions-item label="审批人">{{ detail.approval.approverName }}</a-descriptions-item>
-                <a-descriptions-item label="结论">
+                <a-descriptions-item label="Approver">{{ detail.approval.approverName }}</a-descriptions-item>
+                <a-descriptions-item label="Decision">
                   <a-tag :color="detail.approval.decision === 'APPROVED' ? 'success' : 'error'" class="!mr-0">
-                    {{ detail.approval.decision === 'APPROVED' ? '同意' : '驳回' }}
+                    {{ detail.approval.decision === 'APPROVED' ? 'Approved' : 'Rejected' }}
                   </a-tag>
                 </a-descriptions-item>
-                <a-descriptions-item label="意见">{{ detail.approval.comment || '无' }}</a-descriptions-item>
-                <a-descriptions-item label="时间">{{ formatTimeOrDash(detail.approval.createdAt) }}</a-descriptions-item>
+                <a-descriptions-item label="Comment">{{ detail.approval.comment || 'None' }}</a-descriptions-item>
+                <a-descriptions-item label="Decided At">{{ formatTimeOrDash(detail.approval.createdAt) }}</a-descriptions-item>
               </a-descriptions>
-              <a-empty v-else :image="simpleImage" description="尚未审批" />
+              <a-empty v-else :image="simpleImage" description="Pending manager review" />
             </a-card>
           </a-col>
         </a-row>
 
-        <a-card title="执行轮次与尝试" :bordered="false" size="small" class="mt-3">
+        <a-card title="Execution Rounds & Attempts" :bordered="false" size="small" class="mt-3">
           <ExecutionRounds :executions="detail.executions" />
         </a-card>
 
-        <a-card title="事件时间线" :bordered="false" size="small" class="mt-3">
+        <a-card title="Audit Event Timeline" :bordered="false" size="small" class="mt-3">
           <TicketTimeline :events="detail.events" />
         </a-card>
       </template>
@@ -204,17 +204,16 @@
 
   const pollHint = computed(() => {
     if (!ticket.value) return '';
-    if (pollPaused.value) return '自动刷新已暂停';
+    if (pollPaused.value) return 'Auto-refresh paused';
     const interval = pollIntervalOf(ticket.value);
-    return interval ? `每 ${interval / 1000} 秒自动刷新` : '工单已结束，不再自动刷新';
+    return interval ? `Auto-refreshing every ${interval / 1000}s` : 'Terminal state reached — auto-refresh stopped';
   });
 
   const failureDescription = computed(() => (ticket.value ? failureDescriptionOf(ticket.value) : ''));
-  /** 实例到期的剩余天数（计划 003 KTD6）：详情只显示剩余天数，不需要“即将到期”的阈值，按缺省值计算即可 */
   const expiryLabel = computed(() => {
     const expiresAt = ticket.value?.expiresAt;
     const remaining = expiryText(expiryOf(expiresAt, Date.now(), DEFAULT_EXPIRY_WARNING_DAYS));
-    return `${formatTimeOrDash(expiresAt)}（${remaining}）`;
+    return `${formatTimeOrDash(expiresAt)} (${remaining})`;
   });
 
   function stopPolling() {

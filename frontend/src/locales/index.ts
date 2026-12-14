@@ -18,7 +18,7 @@ async function createI18nOptions(): Promise<I18nOptions> {
   return {
     locale,
     // legacy: false,
-    fallbackLocale: localeMap.zh_CN, // set fallback locale
+    fallbackLocale: localeMap.en, // set fallback locale
     messages: {
       [locale]: message as { [key: string]: string },
     },

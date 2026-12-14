@@ -5,12 +5,12 @@
     <a-result
       v-if="!meta && (metaError || retrying)"
       status="warning"
-      title="页面信息加载失败"
-      sub-title="未能获取数据范围与执行器状态，请检查网络或服务状态后重试。"
+      title="Failed to Load Page Metadata"
+      sub-title="Could not fetch data scope and worker health. Check your connection or service status and try again."
       data-testid="meta-error"
     >
       <template #extra>
-        <a-button type="primary" :loading="metaLoading" data-testid="meta-retry" @click="retry">重试</a-button>
+        <a-button type="primary" :loading="metaLoading" data-testid="meta-retry" @click="retry">Retry</a-button>
       </template>
     </a-result>
     <a-card v-else-if="!meta" :loading="true" :bordered="false" />
@@ -18,14 +18,14 @@
       <template #rightExtra>
         <WorkerStatusBadge />
       </template>
-      <a-tab-pane key="tickets" tab="工单">
+      <a-tab-pane key="tickets" tab="Tickets">
         <TicketTable
           row-key="id"
           :header-title="scopeTitle"
           :data-request="loadTickets"
           :columns="ticketTableColumns"
           :scroll="{ x: 1800 }"
-          :locale="{ emptyText: '当前筛选条件下没有工单' }"
+          :locale="{ emptyText: 'No tickets match the current filters' }"
         >
           <template #toolbar>
             <a-button
@@ -35,19 +35,19 @@
               :disabled="exporting"
               @click="exportCsv"
             >
-              <Icon icon="ant-design:download-outlined" /> 导出 CSV
+              <Icon icon="ant-design:download-outlined" /> Export CSV
             </a-button>
           </template>
         </TicketTable>
       </a-tab-pane>
-      <a-tab-pane v-if="meta.scope === 'ALL'" key="exports" tab="导出记录">
+      <a-tab-pane v-if="meta.scope === 'ALL'" key="exports" tab="Export History">
         <ExportLogTable
           row-key="id"
-          header-title="导出记录"
+          header-title="Export History"
           :data-request="loadExportLogs"
           :columns="exportLogColumns"
           :search="false"
-          :locale="{ emptyText: '暂无导出记录' }"
+          :locale="{ emptyText: 'No export records yet' }"
         />
       </a-tab-pane>
     </a-tabs>
@@ -81,8 +81,8 @@
 
   defineOptions({ name: 'ResourceTicketTrack' });
 
-  const SCOPE_TITLES = { SELF: '我的工单', DEPT: '本部门工单', ALL: '全部工单' } as const;
-  const SCOPE_LABELS: Record<string, string> = { SELF: '本人', DEPT: '本部门', ALL: '全部' };
+  const SCOPE_TITLES = { SELF: 'My Tickets', DEPT: 'Department Tickets', ALL: 'All Tickets' } as const;
+  const SCOPE_LABELS: Record<string, string> = { SELF: 'Self', DEPT: 'Department', ALL: 'All' };
   const FILTER_KEYS = ['status', 'applicant', 'submittedFrom', 'submittedTo', 'deptId'] as const;
 
   const [TicketTable, ticketTableInstance] = useTable({ formProps: TICKET_SEARCH_FORM_PROPS });
@@ -104,7 +104,7 @@
 
   const actions = useTicketActions({ onChanged: () => ticketTableInstance?.reload() });
 
-  const scopeTitle = computed(() => (meta.value ? SCOPE_TITLES[meta.value.scope] : '工单追踪'));
+  const scopeTitle = computed(() => (meta.value ? SCOPE_TITLES[meta.value.scope] : 'Ticket Tracker'));
 
   const { load: loadTrackTickets } = useLatestListRequest({
     fetcher: (params: LoadDataParams, options) => ticketTrack(params, options),
@@ -128,7 +128,7 @@
       const outcome = await ticketExport(lastFilters.value);
       if (outcome.kind === 'file') {
         saveAs(outcome.blob, outcome.filename);
-        message.success('导出完成');
+        message.success('CSV export completed');
         if (meta.value?.scope === 'ALL') exportLogTableInstance?.reload();
       } else {
         message.error(exportFailureMessage(outcome));
@@ -147,39 +147,39 @@
       expiryWarningDays: () => meta.value?.expiryWarningDays,
     }),
     {
-      title: '操作',
+      title: 'Actions',
       dataIndex: 'ACTION',
-      width: 220,
+      width: 240,
       fixed: 'right',
       actions: ({ record }) => actions.rowActions(record, 'track'),
     },
   ]);
 
   const describeFilters = (filters: Record<string, unknown> | null) => {
-    if (!filters) return '无';
+    if (!filters) return 'None';
     return Object.entries(filters)
       .map(([key, value]) => `${key}=${value}`)
-      .join('，');
+      .join(', ');
   };
 
   const exportLogColumns: TableColumn<ExportLogView>[] = [
-    { title: '编号', dataIndex: 'id', width: 80 },
-    { title: '导出人', dataIndex: 'userName', width: 120 },
+    { title: 'ID', dataIndex: 'id', width: 80 },
+    { title: 'Exported By', dataIndex: 'userName', width: 130 },
     {
-      title: '数据范围',
+      title: 'Scope',
       dataIndex: 'scope',
-      width: 100,
+      width: 115,
       customRender: ({ record }) => SCOPE_LABELS[record.scope] ?? record.scope,
     },
     {
-      title: '筛选条件',
+      title: 'Filters',
       dataIndex: 'filters',
       ellipsis: true,
       customRender: ({ record }) => describeFilters(record.filters),
     },
-    { title: '行数', dataIndex: 'rowCount', width: 90 },
+    { title: 'Rows', dataIndex: 'rowCount', width: 90 },
     {
-      title: '导出时间',
+      title: 'Exported At',
       dataIndex: 'createdAt',
       width: 180,
       customRender: ({ record }) => formatToDateTime(record.createdAt),

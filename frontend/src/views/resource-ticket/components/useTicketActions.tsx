@@ -40,7 +40,7 @@ export interface TicketActionHooks {
 }
 
 function summaryOf(ticket: TicketView): string {
-  return `#${ticket.id} ${ticket.applicantName} · ${specLabel(ticket.spec)} · ${osImageLabel(ticket.osImage)} · ${ticket.durationDays} 天`;
+  return `#${ticket.id} ${ticket.applicantName} · ${specLabel(ticket.spec)} · ${osImageLabel(ticket.osImage)} · ${ticket.durationDays}d`;
 }
 
 /**
@@ -101,22 +101,22 @@ export function useTicketActions(hooks: TicketActionHooks) {
       duration: 6,
       content: () => (
         <span>
-          {result.replayed ? '该申请已提交过，返回原工单' : `申请 #${result.ticket.id} 已提交，等待主管审批`}
+          {result.replayed ? 'Duplicate request detected — returning existing ticket' : `Request #${result.ticket.id} submitted and awaiting manager approval`}
           <a class="ml-2" onClick={() => openDetail(result.ticket)}>
-            查看详情
+            View Details
           </a>
         </span>
       ),
     });
   }
 
-  async function openSubmit(prefill?: TicketContent, title = '新建申请') {
+  async function openSubmit(prefill?: TicketContent, title = 'New Request') {
     let clientRequestId = newClientRequestId();
     const [formRef] = await showModal<TicketContent>({
       modalProps: {
         title,
         width: 640,
-        okText: '提交',
+        okText: 'Submit',
         onFinish: async (values) => {
           try {
             const result = await ticketSubmit({ ...contentOf(values), clientRequestId });
@@ -130,7 +130,7 @@ export function useTicketActions(hooks: TicketActionHooks) {
           }
         },
       },
-      formProps: { labelWidth: 110, schemas: ticketContentSchemas },
+      formProps: { labelWidth: 120, schemas: ticketContentSchemas },
     });
     if (prefill) formRef?.setFieldsValue(contentOf(prefill));
   }
@@ -138,32 +138,32 @@ export function useTicketActions(hooks: TicketActionHooks) {
   async function openEdit(ticket: TicketView) {
     const [formRef] = await showModal<TicketContent>({
       modalProps: {
-        title: `编辑申请 #${ticket.id}`,
+        title: `Edit Request #${ticket.id}`,
         width: 640,
-        okText: '保存',
+        okText: 'Save',
         onFinish: (values) =>
           finishModal(async () => {
             await ticketUpdate(ticket.id, { ...contentOf(values), version: ticket.version });
-            message.success('申请已更新');
+            message.success('Request updated');
             await hooks.onChanged();
           }),
       },
-      formProps: { labelWidth: 110, schemas: ticketContentSchemas },
+      formProps: { labelWidth: 120, schemas: ticketContentSchemas },
     });
     formRef?.setFieldsValue(contentOf(ticket));
   }
 
   function confirmWithdraw(ticket: TicketView) {
     Modal.confirm({
-      title: `撤回申请 #${ticket.id}？`,
-      content: '撤回后工单结束，如需继续可使用“复制再申请”重新提交。',
-      okText: '确认撤回',
+      title: `Withdraw Request #${ticket.id}?`,
+      content: 'Withdrawing closes this ticket permanently. You can use "Duplicate as New" later if you still need this VM.',
+      okText: 'Confirm Withdraw',
       okType: 'danger',
-      cancelText: '取消',
+      cancelText: 'Cancel',
       onOk: () =>
         guarded(ticket.id, async () => {
           await ticketWithdraw(ticket.id, { version: ticket.version });
-          message.success('申请已撤回');
+          message.success('Request withdrawn');
           await hooks.onChanged();
         }),
     });
@@ -172,78 +172,74 @@ export function useTicketActions(hooks: TicketActionHooks) {
   async function openApprove(ticket: TicketView) {
     await showModal<{ comment?: string }>({
       modalProps: {
-        title: `同意申请 ${summaryOf(ticket)}`,
+        title: `Approve Request ${summaryOf(ticket)}`,
         width: 600,
-        okText: '同意',
+        okText: 'Approve',
         onFinish: (values) =>
           finishModal(async () => {
             await ticketApprove(ticket.id, { version: ticket.version, comment: values.comment?.trim() || undefined });
-            message.success('已同意，开通任务已提交');
+            message.success('Approved — provisioning job enqueued');
             await hooks.onChanged();
           }),
       },
-      formProps: { labelWidth: 90, schemas: approveSchemas },
+      formProps: { labelWidth: 110, schemas: approveSchemas },
     });
   }
 
   async function openReject(ticket: TicketView) {
     await showModal<{ comment: string }>({
       modalProps: {
-        title: `驳回申请 ${summaryOf(ticket)}`,
+        title: `Reject Request ${summaryOf(ticket)}`,
         width: 600,
-        okText: '驳回',
+        okText: 'Reject',
         okButtonProps: { danger: true },
         onFinish: (values) =>
           finishModal(async () => {
             await ticketReject(ticket.id, { version: ticket.version, comment: values.comment.trim() });
-            message.success('已驳回');
+            message.success('Request rejected');
             await hooks.onChanged();
           }),
       },
-      formProps: { labelWidth: 90, schemas: rejectSchemas },
+      formProps: { labelWidth: 130, schemas: rejectSchemas },
     });
   }
 
   function confirmRetry(ticket: TicketView) {
     Modal.confirm({
-      title: `重试开通 #${ticket.id}？`,
-      content: `将发起第 ${ticket.currentRound + 1} 轮开通（最多 ${ticket.roundLimit} 轮）。开通接口按工单幂等，已创建的实例不会重复创建。`,
-      okText: '确认重试',
-      cancelText: '取消',
+      title: `Retry Provisioning #${ticket.id}?`,
+      content: `This will start provisioning round ${ticket.currentRound + 1} (up to ${ticket.roundLimit} rounds). Provider calls are idempotent per ticket, so an existing VM will never be duplicated.`,
+      okText: 'Confirm Retry',
+      cancelText: 'Cancel',
       onOk: () =>
         guarded(ticket.id, async () => {
           await ticketRetry(ticket.id, { expectedRound: ticket.currentRound });
-          message.success('已发起重试，请稍候查看开通结果');
+          message.success('Retry queued — check provisioning progress shortly');
           await hooks.onChanged();
         }),
     });
   }
 
-  /**
-   * 重置轮次（计划 003 U7）：原因必填；请求进行中工单的按钮禁用、弹窗确认按钮带加载态；
-   * 版本冲突等业务码沿用 finishModal 的处理（刷新并决定是否关闭弹窗）。重置不自动重试。
-   */
   async function openResetRounds(ticket: TicketView) {
     await showModal<{ reason: string }>({
       modalProps: {
-        title: `重置轮次 ${summaryOf(ticket)}`,
+        title: `Reset Rounds ${summaryOf(ticket)}`,
         width: 600,
-        okText: '确认重置',
+        okText: 'Confirm Reset',
         onFinish: (values) =>
           finishModal(() =>
             trackPending(ticket.id, async () => {
               await ticketResetRounds(ticket.id, { version: ticket.version, reason: values.reason.trim() });
-              message.success(`已重置轮次，可再发起 ${ticket.maxRounds} 轮开通，请点击“重试开通”继续`);
+              message.success(`Retry quota reset (+${ticket.maxRounds} rounds). Click "Retry Provisioning" to continue.`);
               await hooks.onChanged();
             }),
           ),
       },
-      formProps: { labelWidth: 90, schemas: resetRoundsSchemas },
+      formProps: { labelWidth: 115, schemas: resetRoundsSchemas },
     });
   }
 
   function copyTicket(ticket: TicketView) {
-    return openSubmit(contentOf(ticket), `复制再申请（来自 #${ticket.id}）`);
+    return openSubmit(contentOf(ticket), `Duplicate as New (from #${ticket.id})`);
   }
 
   function runAction(action: TicketAction, ticket: TicketView) {
@@ -269,7 +265,7 @@ export function useTicketActions(hooks: TicketActionHooks) {
   function rowActions(ticket: TicketView, page: ActionPage): ActionItem[] {
     return [
       {
-        label: '详情',
+        label: 'Details',
         auth: { perm: 'res:ticket:read', effect: 'delete' },
         onClick: () => openDetail(ticket),
       },

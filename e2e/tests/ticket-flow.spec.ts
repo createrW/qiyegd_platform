@@ -123,17 +123,17 @@ test('AE13：员工表单提交 → 主管在审批队列同意 → 详情页自
   const employee = await signedIn(browser, 'a_emp1')
   await openPage(employee, '/resource-ticket/my')
   await employee.getByTestId('new-ticket').click()
-  const dialog = modal(employee, '新建申请')
-  await fillTicketForm(employee, dialog, { spec: '4 核 8G', osImage: 'Ubuntu 24.04', days: 14, purpose })
+  const dialog = modal(employee, 'New Request')
+  await fillTicketForm(employee, dialog, { spec: '4 vCPU / 8 GiB', osImage: 'Ubuntu 24.04', days: 14, purpose })
   const submitResponse = employee.waitForResponse(response => /\/res\/tickets$/.test(response.url()) && response.request().method() === 'POST')
-  await dialog.getByRole('button', { name: buttonName('提交') }).click()
+  await dialog.getByRole('button', { name: buttonName('Submit') }).click()
   const id: number = (await (await submitResponse).json()).data.ticket.id
-  await expect(employee.locator('.ant-message')).toContainText('已提交')
-  await expect(ticketRow(employee, id)).toContainText('待审批')
+  await expect(employee.locator('.ant-message')).toContainText('submitted')
+  await expect(ticketRow(employee, id)).toContainText('Pending Approval')
   await screenshot(employee, 'ae13-01-employee-submitted')
 
   await employee.getByTestId(`ticket-link-${id}`).click()
-  await expect(employee.getByTestId('ticket-status')).toHaveText('待审批')
+  await expect(employee.getByTestId('ticket-status')).toHaveText('Pending Approval')
 
   const manager = await signedIn(browser, 'a_mgr')
   await openListAndWait(manager, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
@@ -142,14 +142,14 @@ test('AE13：员工表单提交 → 主管在审批队列同意 → 详情页自
   await expect(row).toContainText(purpose)
   await expect(row).toContainText('张三')
   await screenshot(manager, 'ae13-02-manager-approval-queue')
-  await row.getByRole('button', { name: buttonName('同意') }).click()
-  await modal(manager, /同意申请/).getByRole('button', { name: buttonName('同意') }).click()
-  await expect(manager.locator('.ant-message')).toContainText('已同意')
+  await row.getByRole('button', { name: buttonName('Approve') }).click()
+  await modal(manager, /Approve Request/).getByRole('button', { name: buttonName('Approve') }).click()
+  await expect(manager.locator('.ant-message')).toContainText('Approved')
 
   // 员工详情页不需手动刷新：待审批 10 秒轮询，开通中 2 秒轮询
-  await expect(employee.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
+  await expect(employee.getByTestId('ticket-status')).toHaveText('Provisioned', { timeout: 45_000 })
   await expect(employee.getByTestId('instance-id')).toHaveText(/^i-[0-9a-f]{16}$/)
-  await expect(employee.locator('.ant-timeline')).toContainText('开通完成')
+  await expect(employee.locator('.ant-timeline')).toContainText('Instance Provisioned')
   await screenshot(employee, 'ae13-03-employee-detail-provisioned')
   await expectDetailMatchesApi(employee, aEmp1, id)
 })
@@ -165,14 +165,14 @@ test('AE8（刷新）：开通进行中刷新详情页，状态与时间线和�
     await pauseProvisionQueue()
     const ticket = await submitTicket(aEmp1, `E2E 刷新一致性 ${Date.now()}`, aMgr)
     await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
-    await expect(page.getByTestId('ticket-status')).toHaveText('开通中')
+    await expect(page.getByTestId('ticket-status')).toHaveText('Provisioning')
     await page.reload()
     const during = await expectDetailMatchesApi(page, aEmp1, ticket.id)
     expect(during.ticket.status).toBe('PROVISIONING')
     await screenshot(page, 'ae8-01-refresh-during-provisioning')
 
     await resumeProvisionQueue()
-    await expect(page.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
+    await expect(page.getByTestId('ticket-status')).toHaveText('Provisioned', { timeout: 45_000 })
     await page.reload()
     const after = await expectDetailMatchesApi(page, aEmp1, ticket.id)
     expect(after.ticket.status).toBe('PROVISIONED')
@@ -205,7 +205,7 @@ test('主管在追踪页导出 CSV 成功下载，文件内容只含本部门工
   const rows = parseCsvRows(text)
   expect(rows.length).toBeGreaterThan(0)
   expect(new Set(rows.map(row => row[2]))).toEqual(new Set(['研发一部（A）']))
-  await expect(page.locator('.ant-message')).toContainText('导出完成')
+  await expect(page.locator('.ant-message')).toContainText('CSV export completed')
   await screenshot(page, 'export-01-manager-track-export')
 })
 
@@ -226,7 +226,7 @@ test('AE1：A 主管的审批队列与追踪页看不到 B 部门工单，直接
   await expect(page.getByTestId(`ticket-link-${bTicket.id}`)).toHaveCount(0)
 
   await openPage(page, `/resource-ticket/detail?id=${bTicket.id}`)
-  await expect(page.getByTestId('ticket-not-found')).toContainText('工单不存在或无权访问')
+  await expect(page.getByTestId('ticket-not-found')).toContainText('Ticket Not Found or Access Denied')
   await screenshot(page, 'ae1-01-cross-dept-detail-not-found')
 })
 
@@ -236,17 +236,17 @@ test('AE6：模拟云失败后详情页显示失败原因与重试按钮；切�
   try {
     const ticket = await submitTicket(aEmp1, `E2E 失败重试 ${Date.now()}`, aMgr)
     await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
-    await expect(page.getByTestId('ticket-status')).toHaveText('开通失败', { timeout: 45_000 })
+    await expect(page.getByTestId('ticket-status')).toHaveText('Provisioning Failed', { timeout: 45_000 })
     await expect(page.getByTestId('failure-reason')).toContainText('PROVIDER_UNAVAILABLE')
     await expect(page.getByTestId('action-retry')).toBeVisible()
     await screenshot(page, 'ae6-01-failed-reason-and-retry')
 
     await setMockMode(admin, 'success')
     await page.getByTestId('action-retry').click()
-    await page.locator('.ant-modal-confirm').getByRole('button', { name: '确认重试' }).click()
-    await expect(page.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 45_000 })
-    await expect(page.locator('.ant-timeline')).toContainText('本轮开通失败')
-    await expect(page.locator('.ant-timeline')).toContainText('发起重试')
+    await page.locator('.ant-modal-confirm').getByRole('button', { name: 'Confirm Retry' }).click()
+    await expect(page.getByTestId('ticket-status')).toHaveText('Provisioned', { timeout: 45_000 })
+    await expect(page.locator('.ant-timeline')).toContainText('Round Failed')
+    await expect(page.locator('.ant-timeline')).toContainText('Retry Requested')
     await expect(page.getByTestId('action-retry')).toHaveCount(0)
     await screenshot(page, 'ae6-02-retried-and-provisioned')
   }
@@ -270,15 +270,15 @@ test('计划 003 U7（AE3 / AE4）：轮次用尽后申请人“复制再申请�
     // 申请人：没有重试与重置入口，失败说明指向“复制再申请”；复制以原内容预填，提交出一张新工单
     const employee = await signedIn(browser, 'a_emp1')
     await openPage(employee, `/resource-ticket/detail?id=${ticket.id}`)
-    await expect(employee.getByTestId('ticket-status')).toHaveText('开通失败')
-    await expect(employee.getByTestId('failure-reason')).toContainText('如仍需资源请“复制再申请”')
+    await expect(employee.getByTestId('ticket-status')).toHaveText('Provisioning Failed')
+    await expect(employee.getByTestId('failure-reason')).toContainText('use "Duplicate as New" if you still need this VM')
     await expect(employee.getByTestId('action-retry')).toHaveCount(0)
     await expect(employee.getByTestId('action-reset_rounds')).toHaveCount(0)
     await employee.getByTestId('action-copy').click()
-    const copyDialog = modal(employee, `复制再申请（来自 #${ticket.id}）`)
-    await expect(formItem(copyDialog, '用途说明').locator('textarea')).toHaveValue(ticket.purpose)
+    const copyDialog = modal(employee, `Duplicate as New (from #${ticket.id})`)
+    await expect(formItem(copyDialog, 'Purpose').locator('textarea')).toHaveValue(ticket.purpose)
     const submitted = employee.waitForResponse(response => /\/res\/tickets$/.test(response.url()) && response.request().method() === 'POST')
-    await copyDialog.getByRole('button', { name: buttonName('提交') }).click()
+    await copyDialog.getByRole('button', { name: buttonName('Submit') }).click()
     const created = await (await submitted).json()
     expect(created.code).toBe(200)
     expect(created.data.ticket.id).not.toBe(ticket.id)
@@ -288,15 +288,15 @@ test('计划 003 U7（AE3 / AE4）：轮次用尽后申请人“复制再申请�
     // 管理员：失败说明指向“重置轮次”；原因为空时沿用表单的校验提示，填写后重置，随后出现重试入口
     const adminPage = await signedIn(browser, 'admin', 'a123456')
     await openPage(adminPage, `/resource-ticket/detail?id=${ticket.id}`)
-    await expect(adminPage.getByTestId('failure-reason')).toContainText('可点击“重置轮次”并填写原因')
+    await expect(adminPage.getByTestId('failure-reason')).toContainText('click "Reset Rounds" with a reason')
     await adminPage.getByTestId('action-reset_rounds').click()
-    const resetDialog = modal(adminPage, '重置轮次')
-    const reason = formItem(resetDialog, '重置原因')
+    const resetDialog = modal(adminPage, 'Reset Rounds')
+    const reason = formItem(resetDialog, 'Reset Reason')
     await expect(reason.locator('label')).toBeVisible()
-    await resetDialog.getByRole('button', { name: '确认重置' }).click()
-    await expect(reason).toContainText('请填写重置原因')
+    await resetDialog.getByRole('button', { name: 'Confirm Reset' }).click()
+    await expect(reason).toContainText('Please provide a reset reason')
     await reason.locator('textarea').fill('E2E：确认容量恢复后重置轮次')
-    await resetDialog.getByRole('button', { name: '确认重置' }).click()
+    await resetDialog.getByRole('button', { name: 'Confirm Reset' }).click()
     await expect(adminPage.getByTestId('action-retry')).toBeVisible()
     await expect(adminPage.getByTestId('action-reset_rounds')).toHaveCount(0)
     await expect(adminPage.locator('.ant-timeline')).toContainText('E2E：确认容量恢复后重置轮次')
@@ -318,19 +318,19 @@ test('计划 003 U8（AE5）：申请 2 天的工单开通后列表显示“即�
   await openListAndWait(page, '/resource-ticket/my', /\/res\/tickets\/mine/)
   const shortCell = page.getByTestId(`expiry-${short.id}`)
   const longCell = page.getByTestId(`expiry-${long.id}`)
-  await expect(shortCell.locator('.ant-tag')).toHaveText('即将到期')
-  await expect(shortCell).toContainText('剩余 2 天')
-  await expect(longCell).toHaveText('剩余 30 天')
+  await expect(shortCell.locator('.ant-tag')).toHaveText('Expiring Soon')
+  await expect(shortCell).toContainText('2d left')
+  await expect(longCell).toHaveText('30d left')
   await expect(longCell.locator('.ant-tag')).toHaveCount(0)
   // 鼠标悬停显示到期的具体时间
   await shortCell.hover()
-  await expect(page.locator('.ant-tooltip:visible')).toContainText('到期时间：')
+  await expect(page.locator('.ant-tooltip:visible')).toContainText('Expires at:')
   await screenshot(page, 'u8-01-my-list-expiry')
 
   await openPage(page, `/resource-ticket/detail?id=${long.id}`)
-  await expect(page.getByTestId('ticket-status')).toHaveText('已开通')
-  await expect(page.getByTestId('expires-at')).toContainText('剩余 30 天')
-  await expect(page.getByTestId('expires-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（剩余 30 天）$/)
+  await expect(page.getByTestId('ticket-status')).toHaveText('Provisioned')
+  await expect(page.getByTestId('expires-at')).toContainText('30d left')
+  await expect(page.getByTestId('expires-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(30d left\)$/)
   await screenshot(page, 'u8-02-detail-expires-at')
 })
 
@@ -343,15 +343,15 @@ test('计划 003 U9（AE6）：先后提交 A、B，审批队列里 A 排在 B �
     const page = await signedIn(browser, 'a_mgr')
     await openListAndWait(page, '/resource-ticket/approval', /\/res\/tickets\/approvals/)
     const filtered = page.waitForResponse(response => /\/res\/tickets\/approvals\?.*applicant=/.test(response.url()) && response.request().method() === 'GET')
-    await page.getByPlaceholder('姓名关键字').fill('李四')
-    await page.getByRole('button', { name: buttonName('查询') }).click()
+    await page.getByPlaceholder('Name keyword').fill('李四')
+    await page.getByRole('button', { name: buttonName('Search') }).click()
     await filtered
     const rows = page.locator('tr.ant-table-row')
     await expect(rows).toHaveCount(2)
     await expect(rows.nth(0).getByTestId(`ticket-link-${first.id}`)).toBeVisible()
     await expect(rows.nth(1).getByTestId(`ticket-link-${second.id}`)).toBeVisible()
     for (const ticket of [first, second])
-      await expect(page.getByTestId(`waiting-${ticket.id}`)).toHaveText(/^(不到 1 分钟|\d+ 分钟)$/)
+      await expect(page.getByTestId(`waiting-${ticket.id}`)).toHaveText(/^(< 1m|\d+m)$/)
     await screenshot(page, 'u9-01-approval-queue-oldest-first')
   }
   finally {
@@ -366,10 +366,10 @@ test('表单重复快速点击“提交”只生成 1 张工单', async ({ brows
   const page = await signedIn(browser, 'a_emp1')
   await openPage(page, '/resource-ticket/my')
   await page.getByTestId('new-ticket').click()
-  const dialog = modal(page, '新建申请')
-  await fillTicketForm(page, dialog, { spec: '2 核 4G', osImage: 'Debian 12', days: 7, purpose })
-  await dialog.getByRole('button', { name: buttonName('提交') }).dblclick()
-  await expect(page.locator('.ant-message')).toContainText('已提交')
+  const dialog = modal(page, 'New Request')
+  await fillTicketForm(page, dialog, { spec: '2 vCPU / 4 GiB', osImage: 'Debian 12', days: 7, purpose })
+  await dialog.getByRole('button', { name: buttonName('Submit') }).dblclick()
+  await expect(page.locator('.ant-message')).toContainText('submitted')
   await expect(dialog).toBeHidden()
 
   const mine = await aEmp1.get('/res/tickets/mine?page=1&pageSize=100')
@@ -386,7 +386,7 @@ test('页面元数据加载失败：追踪页显示错误态与“重试”，�
   }))
 
   await openPage(page, '/resource-ticket/track')
-  await expect(page.getByTestId('meta-error')).toContainText('页面信息加载失败')
+  await expect(page.getByTestId('meta-error')).toContainText('Failed to Load Page Metadata')
   await screenshot(page, 'meta-01-track-meta-error')
 
   // 我的申请页使用独立的测试标识，确保断言的是该页（而不是正在淡出的追踪页）且其请求已在注入期间失败
@@ -447,12 +447,12 @@ test('页面元数据加载失败（计划 002 AE6）：追踪页重试期间保
   await retry.focus()
   await page.keyboard.press('Enter')
   await expect(retry).toHaveClass(/ant-btn-loading/)
-  await expect(live).toHaveText('正在重新加载页面信息')
+  await expect(live).toHaveText('Reloading page metadata')
   await expect(page.getByTestId('meta-error')).toBeVisible()
   release()
 
   // 仍失败：入口还在，焦点留在入口
-  await expect(live).toHaveText('页面信息重新加载失败')
+  await expect(live).toHaveText('Failed to reload page metadata')
   await expect(retry).not.toHaveClass(/ant-btn-loading/)
   await expect(retry).toBeFocused()
   await expectNodeKept(live)
@@ -463,7 +463,7 @@ test('页面元数据加载失败（计划 002 AE6）：追踪页重试期间保
   await expect(page.locator('.track-tabs')).toBeVisible()
   await expect(page.getByTestId('meta-error')).toHaveCount(0)
   await expect(page.locator('.track-tabs [role="tab"][aria-selected="true"]')).toBeFocused()
-  await expect(live).toHaveText('页面信息已加载')
+  await expect(live).toHaveText('Page metadata loaded')
   await expectNodeKept(live)
   await screenshot(page, 'meta-03-track-focus-on-active-tab')
 })
@@ -480,14 +480,14 @@ test('页面元数据加载失败（计划 002 AE6）：我的申请页仍失败
 
   await reload.focus()
   await page.keyboard.press('Enter')
-  await expect(live).toHaveText('页面信息重新加载失败')
+  await expect(live).toHaveText('Failed to reload page metadata')
   await expect(reload).toBeFocused()
 
   await page.unroute(META_URL)
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('new-ticket')).toBeFocused()
   await expect(reload).toHaveCount(0)
-  await expect(live).toHaveText('页面信息已加载')
+  await expect(live).toHaveText('Page metadata loaded')
   await expectNodeKept(live)
 })
 
@@ -503,15 +503,15 @@ test('页面元数据加载失败（计划 002 AE5）：审批页仍可审批，
   // 列表与审批操作不依赖元数据：入口可见，待审批的行与“同意”按钮都在（新单可能不在第一页，先打开它所在的页）
   await expect(reload).toBeVisible()
   await showApprovalRow(page, aMgr, ticket.id)
-  await expect(ticketRow(page, ticket.id).getByRole('button', { name: buttonName('同意') })).toBeVisible()
+  await expect(ticketRow(page, ticket.id).getByRole('button', { name: buttonName('Approve') })).toBeVisible()
   await screenshot(page, 'meta-04-approval-meta-error')
 
   // 空态文案：把列表接口替换为空结果后重新进入页面
   const emptyPage = { items: [], meta: { totalItems: 0, itemCount: 0, itemsPerPage: 10, totalPages: 0, currentPage: 1 } }
   await page.route(APPROVALS_URL, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'success', data: emptyPage }) }))
   await page.reload()
-  await expect(page.locator('.ant-table-placeholder')).toContainText('无法确认审批范围，请重新加载')
-  await expect(page.locator('.ant-table-placeholder')).not.toContainText('暂无待审批的申请')
+  await expect(page.locator('.ant-table-placeholder')).toContainText('Unable to verify approval scope. Please reload.')
+  await expect(page.locator('.ant-table-placeholder')).not.toContainText('No requests pending approval')
   await page.unroute(APPROVALS_URL)
 
   // 仍失败时点击：焦点回到入口
@@ -519,7 +519,7 @@ test('页面元数据加载失败（计划 002 AE5）：审批页仍可审批，
   await markNode(live)
   await reload.focus()
   await page.keyboard.press('Enter')
-  await expect(live).toHaveText('页面信息重新加载失败')
+  await expect(live).toHaveText('Failed to reload page metadata')
   await expect(reload).toBeFocused()
 
   // 恢复后点击：入口消失，焦点落到审批队列区域，空态回到主管的常规文案
@@ -527,17 +527,17 @@ test('页面元数据加载失败（计划 002 AE5）：审批页仍可审批，
   await page.keyboard.press('Enter')
   await expect(reload).toHaveCount(0)
   await expect(page.getByTestId('approval-table-region')).toBeFocused()
-  await expect(page.getByTestId('approval-table-region')).toHaveAttribute('aria-label', '审批队列')
-  await expect(live).toHaveText('页面信息已加载')
+  await expect(page.getByTestId('approval-table-region')).toHaveAttribute('aria-label', 'Approval Queue')
+  await expect(live).toHaveText('Page metadata loaded')
   await expectNodeKept(live)
-  await expect(page.locator('.ant-table-placeholder')).toContainText('暂无待审批的申请')
+  await expect(page.locator('.ant-table-placeholder')).toContainText('No requests pending approval')
 })
 
 test('详情页并发刷新：先发后到的旧响应不会覆盖操作后的新状态', async ({ browser }) => {
   const ticket = await submitTicket(aEmp1, `E2E 并发刷新 ${Date.now()}`)
   const page = await signedIn(browser, 'a_emp1')
   await openPage(page, `/resource-ticket/detail?id=${ticket.id}`)
-  await expect(page.getByTestId('ticket-status')).toContainText('待审批')
+  await expect(page.getByTestId('ticket-status')).toContainText('Pending Approval')
 
   // 挂起下一次详情请求：先取到此刻（待审批）的快照，等撤回完成后再交付，模拟慢请求先发后到
   const DETAIL_URL = new RegExp(`/res/tickets/${ticket.id}(\\?|$)`)
@@ -555,14 +555,14 @@ test('详情页并发刷新：先发后到的旧响应不会覆盖操作后的�
 
   // 预热撤回确认弹窗（开发服务器首次按需编译较慢），使挂起窗口远小于前端请求超时（10 秒）
   await page.getByTestId('action-withdraw').click()
-  await page.locator('.ant-modal-confirm').getByRole('button', { name: buttonName('取消') }).click()
+  await page.locator('.ant-modal-confirm').getByRole('button', { name: buttonName('Cancel') }).click()
   await expect(page.locator('.ant-modal-confirm')).toHaveCount(0)
 
   await page.getByTestId('refresh').click()
   await expect.poll(() => heldAt).toBeGreaterThan(0)
   await page.getByTestId('action-withdraw').click()
-  await page.locator('.ant-modal-confirm').getByRole('button', { name: buttonName('确认撤回') }).click()
-  await expect(page.getByTestId('ticket-status')).toContainText('已撤回')
+  await page.locator('.ant-modal-confirm').getByRole('button', { name: buttonName('Confirm Withdraw') }).click()
+  await expect(page.getByTestId('ticket-status')).toContainText('Withdrawn')
 
   // 旧响应必须在前端请求超时前交付，页面才会真正处理它；否则本用例证明不了任何事
   expect(Date.now() - heldAt).toBeLessThan(8_000)
@@ -571,7 +571,7 @@ test('详情页并发刷新：先发后到的旧响应不会覆盖操作后的�
   await staleDelivered
   await page.waitForTimeout(500)
   // 即时读取而非自动重试的断言：否则旧状态被下一次轮询（10 秒）纠正后断言也会通过，掩盖问题
-  expect(await page.getByTestId('ticket-status').textContent()).toContain('已撤回')
+  expect(await page.getByTestId('ticket-status').textContent()).toContain('Withdrawn')
   expect(await page.getByTestId('action-withdraw').count()).toBe(0)
   await page.unroute(DETAIL_URL)
 })

@@ -3,7 +3,7 @@
     <div class="login-logo">
       <!-- <svg-icon name="logo" :size="45" /> -->
       <img src="~@/assets/images/logo.png" width="45" />
-      <h1 class="mb-0 ml-2 text-3xl font-bold">Antdv Admin</h1>
+      <h1 class="mb-0 ml-2 text-3xl font-bold">Cloud VM Platform</h1>
     </div>
     <a-form layout="horizontal" :model="loginFormModel" @submit.prevent="handleSubmit">
       <a-form-item>
@@ -25,7 +25,7 @@
       <a-form-item>
         <a-input
           v-model:value="loginFormModel.verifyCode"
-          placeholder="验证码"
+          placeholder="Verification code"
           :maxlength="4"
           size="large"
         >
@@ -41,7 +41,7 @@
       </a-form-item>
       <a-form-item>
         <a-button type="primary" html-type="submit" size="large" :loading="loading" block>
-          登录
+          Sign In
         </a-button>
       </a-form-item>
     </a-form>
@@ -80,12 +80,12 @@
   const handleSubmit = async () => {
     const { username, password, verifyCode } = loginFormModel.value;
     if (username.trim() == '' || password.trim() == '') {
-      return message.warning('用户名或密码不能为空！');
+      return message.warning('Username and password are required.');
     }
     if (!verifyCode) {
-      return message.warning('请输入验证码！');
+      return message.warning('Please enter the verification code.');
     }
-    message.loading('登录中...', 0);
+    message.loading('Signing in...', 0);
     loading.value = true;
     console.log(loginFormModel.value);
     // params.password = md5(password)
@@ -93,12 +93,12 @@
     const [err] = await to(userStore.login(loginFormModel.value));
     if (err) {
       Modal.error({
-        title: () => '提示',
+        title: () => 'Sign-in Failed',
         content: () => err.message,
       });
       updateCaptcha();
     } else {
-      message.success('登录成功！');
+      message.success('Signed in');
       setTimeout(() => router.replace((route.query.redirect as string) || '/'));
     }
     loading.value = false;

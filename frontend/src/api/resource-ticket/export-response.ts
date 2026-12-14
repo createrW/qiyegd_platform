@@ -24,8 +24,8 @@ export async function parseExportResponse(
     return { kind: 'file', blob, filename: filenameOf(disposition) };
   try {
     const body = JSON.parse(await blob.text()) as { code?: number; message?: string };
-    return { kind: 'error', code: body.code ?? null, message: body.message || '导出失败，请稍后重试' };
+    return { kind: 'error', code: body.code ?? null, message: body.message || 'Export failed. Please try again later.' };
   } catch {
-    return { kind: 'error', code: null, message: '导出失败：响应不是 CSV 文件' };
+    return { kind: 'error', code: null, message: 'Export failed: response is not a CSV file.' };
   }
 }

@@ -1,9 +1,9 @@
 import type { TicketMeta } from '@/api/resource-ticket/types';
 
 export const APPROVAL_EMPTY_TEXT = {
-  none: '暂无待审批的申请',
-  notManager: '仅部门主管有审批待办',
-  metaFailed: '无法确认审批范围，请重新加载',
+  none: 'No requests pending approval',
+  notManager: 'Only department managers have approval tasks',
+  metaFailed: 'Unable to verify approval scope. Please reload.',
 } as const;
 
 /**

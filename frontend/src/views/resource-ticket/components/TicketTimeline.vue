@@ -1,5 +1,5 @@
 <template>
-  <a-empty v-if="!items.length" description="暂无事件" />
+  <a-empty v-if="!items.length" description="No audit events yet" />
   <a-timeline v-else class="pt-2">
     <a-timeline-item v-for="event in items" :key="event.id" :color="eventColor(event.eventType)">
       <div class="flex flex-wrap items-center gap-2">

@@ -1,28 +1,28 @@
 <template>
-  <a-empty v-if="!rounds.length" description="尚未开始开通" />
+  <a-empty v-if="!rounds.length" description="Provisioning has not started yet" />
   <div v-else class="flex flex-col gap-3">
     <a-card v-for="round in rounds" :key="round.id" size="small">
       <template #title>
         <div class="flex flex-wrap items-center gap-2">
-          <span>第 {{ round.roundNo }} 轮</span>
-          <span class="text-xs font-normal text-gray-500">{{ triggerLabel(round.trigger) }}（{{ round.triggeredByName }}）</span>
+          <span>Round {{ round.roundNo }}</span>
+          <span class="text-xs font-normal text-gray-500">{{ triggerLabel(round.trigger) }} ({{ round.triggeredByName }})</span>
           <a-tag :color="executionStatusMeta(round.status).color" class="!mr-0">
             {{ executionStatusMeta(round.status).label }}
           </a-tag>
         </div>
       </template>
       <template #extra>
-        <span class="text-xs text-gray-500">失败 {{ round.failedAttempts }} / 最多 {{ round.maxAttempts }} 次</span>
+        <span class="text-xs text-gray-500">{{ round.failedAttempts }} failed / max {{ round.maxAttempts }} attempts</span>
       </template>
       <a-descriptions size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
-        <a-descriptions-item label="入队时间">{{ formatTimeOrDash(round.queuedAt) }}</a-descriptions-item>
-        <a-descriptions-item label="开始时间">{{ formatTimeOrDash(round.startedAt) }}</a-descriptions-item>
-        <a-descriptions-item label="结束时间">{{ formatTimeOrDash(round.finishedAt) }}</a-descriptions-item>
-        <a-descriptions-item v-if="round.status === 'RETRY_WAIT'" label="下次自动重试">
+        <a-descriptions-item label="Queued At">{{ formatTimeOrDash(round.queuedAt) }}</a-descriptions-item>
+        <a-descriptions-item label="Started At">{{ formatTimeOrDash(round.startedAt) }}</a-descriptions-item>
+        <a-descriptions-item label="Finished At">{{ formatTimeOrDash(round.finishedAt) }}</a-descriptions-item>
+        <a-descriptions-item v-if="round.status === 'RETRY_WAIT'" label="Next Auto-Retry">
           {{ formatTimeOrDash(round.nextRetryAt) }}
         </a-descriptions-item>
-        <a-descriptions-item v-if="round.lastErrorCode" label="最近错误" :span="3">
-          <span class="text-red-500 break-all">{{ round.lastErrorCode }}：{{ round.lastErrorMessage }}</span>
+        <a-descriptions-item v-if="round.lastErrorCode" label="Last Error" :span="3">
+          <span class="text-red-500 break-words">{{ round.lastErrorCode }}: {{ round.lastErrorMessage }}</span>
         </a-descriptions-item>
       </a-descriptions>
       <a-table
@@ -45,10 +45,10 @@
             {{ record.durationMs === null ? '-' : `${record.durationMs} ms` }}
           </template>
           <template v-else-if="column.key === 'result'">
-            <span v-if="record.errorCode" class="text-red-500 break-all">
-              {{ record.errorCode }}：{{ record.errorMessage }}
+            <span v-if="record.errorCode" class="text-red-500 break-words">
+              {{ record.errorCode }}: {{ record.errorMessage }}
             </span>
-            <span v-else-if="record.providerInstanceId" class="break-all">实例 {{ record.providerInstanceId }}</span>
+            <span v-else-if="record.providerInstanceId" class="break-words">Instance {{ record.providerInstanceId }}</span>
             <span v-else class="text-gray-400">-</span>
           </template>
         </template>
@@ -70,11 +70,11 @@
   const rounds = computed(() => [...(props.executions ?? [])].sort((a, b) => b.roundNo - a.roundNo));
 
   const attemptColumns = [
-    { title: '次序', dataIndex: 'attemptNo', key: 'attemptNo', width: 64 },
-    { title: '状态', dataIndex: 'status', key: 'status', width: 90 },
-    { title: '开始时间', dataIndex: 'startedAt', key: 'startedAt', width: 170 },
-    { title: '耗时', dataIndex: 'durationMs', key: 'durationMs', width: 100 },
-    { title: '结果 / 错误', dataIndex: 'errorCode', key: 'result' },
-    { title: '执行者', dataIndex: 'workerId', key: 'workerId', width: 200, ellipsis: true },
+    { title: '#', dataIndex: 'attemptNo', key: 'attemptNo', width: 64 },
+    { title: 'Status', dataIndex: 'status', key: 'status', width: 110 },
+    { title: 'Started At', dataIndex: 'startedAt', key: 'startedAt', width: 170 },
+    { title: 'Duration', dataIndex: 'durationMs', key: 'durationMs', width: 100 },
+    { title: 'Outcome / Error', dataIndex: 'errorCode', key: 'result' },
+    { title: 'Worker ID', dataIndex: 'workerId', key: 'workerId', width: 200, ellipsis: true },
   ];
 </script>

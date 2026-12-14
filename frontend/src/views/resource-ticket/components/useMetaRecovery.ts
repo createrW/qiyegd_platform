@@ -13,9 +13,9 @@ export interface MetaRecoveryOptions {
 }
 
 export const META_RECOVERY_MESSAGES = {
-  loading: '正在重新加载页面信息',
-  success: '页面信息已加载',
-  failure: '页面信息重新加载失败',
+  loading: 'Reloading page metadata',
+  success: 'Page metadata loaded',
+  failure: 'Failed to reload page metadata',
 } as const;
 
 /** 在页面根节点内按选择器查找元素；根节点尚未挂载时返回空值 */

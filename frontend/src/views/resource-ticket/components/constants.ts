@@ -26,30 +26,30 @@ export interface TagMeta {
 
 /** 状态用“颜色 + 文字”表达，不只靠颜色区分 */
 export const TICKET_STATUS_META: Record<TicketStatus, TagMeta> = {
-  PENDING_APPROVAL: { label: '待审批', color: 'blue' },
-  REJECTED: { label: '已驳回', color: 'red' },
-  WITHDRAWN: { label: '已撤回', color: 'default' },
-  PROVISIONING: { label: '开通中', color: 'processing' },
-  PROVISIONED: { label: '已开通', color: 'success' },
-  PROVISION_FAILED: { label: '开通失败', color: 'error' },
+  PENDING_APPROVAL: { label: 'Pending Approval', color: 'blue' },
+  REJECTED: { label: 'Rejected', color: 'red' },
+  WITHDRAWN: { label: 'Withdrawn', color: 'default' },
+  PROVISIONING: { label: 'Provisioning', color: 'processing' },
+  PROVISIONED: { label: 'Provisioned', color: 'success' },
+  PROVISION_FAILED: { label: 'Provisioning Failed', color: 'error' },
 };
 
 export const EXECUTION_STATUS_META: Record<ExecutionStatus, TagMeta> = {
-  QUEUED: { label: '排队中', color: 'default' },
-  RUNNING: { label: '执行中', color: 'processing' },
-  RETRY_WAIT: { label: '等待重试', color: 'warning' },
-  SUCCEEDED: { label: '成功', color: 'success' },
-  FAILED: { label: '失败', color: 'error' },
+  QUEUED: { label: 'Queued', color: 'default' },
+  RUNNING: { label: 'Running', color: 'processing' },
+  RETRY_WAIT: { label: 'Retry Scheduled', color: 'warning' },
+  SUCCEEDED: { label: 'Succeeded', color: 'success' },
+  FAILED: { label: 'Failed', color: 'error' },
 };
 
 export const ATTEMPT_STATUS_META: Record<AttemptStatus, TagMeta> = {
-  RUNNING: { label: '执行中', color: 'processing' },
-  SUCCEEDED: { label: '成功', color: 'success' },
-  FAILED: { label: '失败', color: 'error' },
-  INTERRUPTED: { label: '中断', color: 'warning' },
+  RUNNING: { label: 'Running', color: 'processing' },
+  SUCCEEDED: { label: 'Succeeded', color: 'success' },
+  FAILED: { label: 'Failed', color: 'error' },
+  INTERRUPTED: { label: 'Interrupted', color: 'warning' },
 };
 
-const UNKNOWN_META: TagMeta = { label: '未知', color: 'default' };
+const UNKNOWN_META: TagMeta = { label: 'Unknown', color: 'default' };
 
 export function ticketStatusMeta(status: string): TagMeta {
   return TICKET_STATUS_META[status as TicketStatus] ?? { ...UNKNOWN_META, label: status };
@@ -64,9 +64,9 @@ export function attemptStatusMeta(status: string): TagMeta {
 }
 
 export const SPEC_OPTIONS: { label: string; value: InstanceSpec }[] = [
-  { label: '2 核 4G', value: 'small' },
-  { label: '4 核 8G', value: 'medium' },
-  { label: '8 核 16G', value: 'large' },
+  { label: '2 vCPU / 4 GiB', value: 'small' },
+  { label: '4 vCPU / 8 GiB', value: 'medium' },
+  { label: '8 vCPU / 16 GiB', value: 'large' },
 ];
 
 export const OS_IMAGE_OPTIONS: { label: string; value: OsImage }[] = [
@@ -88,29 +88,29 @@ export function osImageLabel(value: string): string {
 }
 
 export const EVENT_TYPE_LABELS: Record<string, string> = {
-  SUBMITTED: '提交申请',
-  UPDATED: '修改申请',
-  WITHDRAWN: '撤回申请',
-  APPROVED: '审批通过',
-  REJECTED: '审批驳回',
-  RETRY_REQUESTED: '发起重试',
-  EXECUTION_QUEUED: '开通任务入队',
-  ENQUEUE_FAILED: '入队失败，等待系统对账',
-  EXECUTION_REQUEUED: '系统对账补投',
-  ATTEMPT_STARTED: '开始尝试开通',
-  ATTEMPT_INTERRUPTED: '尝试被中断',
-  ATTEMPT_FAILED: '尝试失败',
-  RETRY_SCHEDULED: '等待自动重试',
-  ATTEMPT_SUCCEEDED: '尝试成功',
-  EXECUTION_FAILED: '本轮开通失败',
-  PROVISIONED: '开通完成',
-  ROUNDS_RESET: '重置轮次',
+  SUBMITTED: 'Request Submitted',
+  UPDATED: 'Request Updated',
+  WITHDRAWN: 'Request Withdrawn',
+  APPROVED: 'Request Approved',
+  REJECTED: 'Request Rejected',
+  RETRY_REQUESTED: 'Retry Requested',
+  EXECUTION_QUEUED: 'Provisioning Queued',
+  ENQUEUE_FAILED: 'Enqueue Failed (Awaiting Reconciliation)',
+  EXECUTION_REQUEUED: 'Requeued by Reconciler',
+  ATTEMPT_STARTED: 'Attempt Started',
+  ATTEMPT_INTERRUPTED: 'Attempt Interrupted',
+  ATTEMPT_FAILED: 'Attempt Failed',
+  RETRY_SCHEDULED: 'Auto-Retry Scheduled',
+  ATTEMPT_SUCCEEDED: 'Attempt Succeeded',
+  EXECUTION_FAILED: 'Round Failed',
+  PROVISIONED: 'Instance Provisioned',
+  ROUNDS_RESET: 'Retry Quota Reset',
 };
 
 export const ACTOR_TYPE_META: Record<EventView['actorType'], TagMeta> = {
-  USER: { label: '用户', color: 'blue' },
-  WORKER: { label: '执行器', color: 'purple' },
-  SYSTEM: { label: '系统', color: 'orange' },
+  USER: { label: 'User', color: 'blue' },
+  WORKER: { label: 'Worker', color: 'purple' },
+  SYSTEM: { label: 'System', color: 'orange' },
 };
 
 const FAILURE_EVENTS = new Set([
@@ -168,23 +168,22 @@ type FailureTicket = Pick<
  */
 function nextStepHint(ticket: FailureTicket): string {
   if (ticket.currentRound < ticket.roundLimit) {
-    const round = `第 ${ticket.currentRound + 1} 轮（最多 ${ticket.roundLimit} 轮）`;
+    const round = `round ${ticket.currentRound + 1} (up to ${ticket.roundLimit} rounds)`;
     return ticket.allowedActions.includes('RETRY')
-      ? `可点击“重试开通”发起${round}。`
-      : `申请人、本部门主管或管理员可发起${round}。`;
+      ? `Click "Retry Provisioning" to start ${round}.`
+      : `The requester, department manager, or administrator can start ${round}.`;
   }
-  const hints = ['已达到最大轮次，不能再重试'];
+  const hints = ['Maximum retry rounds reached'];
   if (ticket.allowedActions.includes('RESET_ROUNDS'))
-    hints.push('确认问题已解决后可点击“重置轮次”并填写原因，恢复重试');
-  if (ticket.allowedActions.includes('COPY')) hints.push('如仍需资源请“复制再申请”');
-  return `${hints.join('；')}。`;
+    hints.push('once the underlying issue is resolved, click "Reset Rounds" with a reason to restore retries');
+  if (ticket.allowedActions.includes('COPY')) hints.push('use "Duplicate as New" if you still need this VM');
+  return `${hints.join('; ')}.`;
 }
 
-/** 开通失败时详情页的说明：失败原因、配置类错误的引导与下一步，轮次上限一律用有效上限 */
 export function failureDescriptionOf(ticket: FailureTicket): string {
   const configHint =
     ticket.lastErrorCode === PROVIDER_CONFIG_ERROR
-      ? '云平台配置有误，请联系管理员；本轮不计入重试次数。'
+      ? 'Cloud provider configuration error — please contact an administrator; this round does not count toward the retry limit.'
       : '';
   return [ticket.lastErrorMessage ?? '', configHint, nextStepHint(ticket)].filter(Boolean).join(' ');
 }
@@ -217,35 +216,29 @@ export function expiryOf(expiresAt: string | null | undefined, now: number, warn
   };
 }
 
-/** 即将到期、已到期的标签：标签本身带文字，不只靠颜色区分 */
 export const EXPIRY_TAG_META: Record<'soon' | 'expired', TagMeta> = {
-  soon: { label: '即将到期', color: 'orange' },
-  expired: { label: '已到期', color: 'red' },
+  soon: { label: 'Expiring Soon', color: 'orange' },
+  expired: { label: 'Expired', color: 'red' },
 };
 
-/** 剩余天数的文字；已到期时为“已到期” */
 export function expiryText(info: ExpiryInfo): string {
   if (info.state === 'none') return '-';
-  if (info.state === 'expired') return '已到期';
-  return `剩余 ${info.daysLeft} 天`;
+  if (info.state === 'expired') return 'Expired';
+  return `${info.daysLeft}d left`;
 }
 
-/**
- * 审批队列的“已等待”时长（计划 003 KTD7）：按提交时间到当前时间计算，小于 0（客户端时钟偏慢）按 0 处理；
- * 不足 1 分钟、按分钟、按小时，满 1 天后显示天数与余下的小时。
- */
 export function waitingDurationText(submittedAt: string, now: number): string {
   const submittedAtMs = Date.parse(submittedAt);
   if (Number.isNaN(submittedAtMs)) return '-';
   const waitedMs = Math.max(0, now - submittedAtMs);
   const minutes = Math.floor(waitedMs / 60_000);
-  if (minutes < 1) return '不到 1 分钟';
-  if (minutes < 60) return `${minutes} 分钟`;
+  if (minutes < 1) return '< 1m';
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时`;
+  if (hours < 24) return `${hours}h`;
   const days = Math.floor(hours / 24);
   const restHours = hours % 24;
-  return restHours ? `${days} 天 ${restHours} 小时` : `${days} 天`;
+  return restHours ? `${days}d ${restHours}h` : `${days}d`;
 }
 
 /** 瞬时错误的退避重试：最多 3 次，之后暂停自动刷新 */
@@ -268,13 +261,13 @@ export const ACTION_PERMS: Record<TicketAction, PermissionType> = {
 };
 
 export const ACTION_LABELS: Record<TicketAction, string> = {
-  EDIT: '编辑',
-  WITHDRAW: '撤回',
-  APPROVE: '同意',
-  REJECT: '驳回',
-  RETRY: '重试开通',
-  RESET_ROUNDS: '重置轮次',
-  COPY: '复制再申请',
+  EDIT: 'Edit',
+  WITHDRAW: 'Withdraw',
+  APPROVE: 'Approve',
+  REJECT: 'Reject',
+  RETRY: 'Retry Provisioning',
+  RESET_ROUNDS: 'Reset Rounds',
+  COPY: 'Duplicate as New',
 };
 
 /** 各页面展示的操作范围；最终仍以服务端返回的 allowedActions 为准 */
@@ -345,10 +338,10 @@ export function businessReaction(code: unknown): BusinessReaction {
       return {
         ...KEEP,
         renewRequestId: true,
-        hint: '内容与上次提交不一致，已生成新的提交编号，请确认内容后重新提交',
+        hint: 'Request payload differs from the previous submission. A new request ID has been generated — please verify and resubmit.',
       };
     case 2009:
-      return { ...KEEP, hint: '导出数据超过上限，请缩小筛选范围后重试' };
+      return { ...KEEP, hint: 'Export exceeds the maximum row limit. Narrow your filters and try again.' };
     default:
       // 参数校验失败（422）或网络错误：保留弹窗，便于修改后重试
       return KEEP;
@@ -366,27 +359,28 @@ export interface WorkerBadge {
   detail?: string;
 }
 
-/** worker 状态徽标：在线绿色“执行器在线”，离线橙色“执行器离线”与最近心跳时间 */
 export function workerBadgeOf(worker: WorkerStatus | null | undefined): WorkerBadge {
-  if (!worker) return { color: 'default', text: '执行器状态未知' };
-  if (worker.online) return { color: 'green', text: '执行器在线' };
+  if (!worker) return { color: 'default', text: 'Worker Status Unknown' };
+  if (worker.online) return { color: 'green', text: 'Worker Online' };
   return {
     color: 'orange',
-    text: '执行器离线',
+    text: 'Worker Offline',
     detail: worker.lastSeenAt
-      ? `最近心跳 ${formatToDateTime(worker.lastSeenAt)}`
-      : '尚无心跳记录',
+      ? `Last heartbeat ${formatToDateTime(worker.lastSeenAt)}`
+      : 'No heartbeat recorded',
   };
 }
 
-export const WORKER_OFFLINE_PROVISIONING_HINT = '开通将在执行器恢复后继续';
+export const WORKER_OFFLINE_PROVISIONING_HINT = 'Provisioning will resume once a worker is back online';
 
-/** 时间展示：空值显示为 - */
 export function formatTimeOrDash(value: string | null | undefined): string {
   return value ? formatToDateTime(value) : '-';
 }
 
-const ROUND_TRIGGER_LABELS: Record<string, string> = { APPROVAL: '审批通过触发', MANUAL_RETRY: '手动重试触发' };
+const ROUND_TRIGGER_LABELS: Record<string, string> = {
+  APPROVAL: 'Triggered on approval',
+  MANUAL_RETRY: 'Triggered by manual retry',
+};
 
 export function triggerLabel(trigger: string): string {
   return ROUND_TRIGGER_LABELS[trigger] ?? trigger;
@@ -396,42 +390,40 @@ export function eventLabel(eventType: string): string {
   return EVENT_TYPE_LABELS[eventType] ?? eventType;
 }
 
-/** 时间线条目的补充说明：失败项给出错误码与信息，便于定位原因 */
 export function describeEvent(event: EventView): string {
   const detail = (event.detail ?? {}) as Record<string, any>;
   switch (event.eventType) {
     case 'ATTEMPT_FAILED':
-      return [detail.errorCode, detail.errorMessage].filter(Boolean).join('：');
+      return [detail.errorCode, detail.errorMessage].filter(Boolean).join(': ');
     case 'EXECUTION_FAILED': {
-      const reason = [detail.errorCode, detail.errorMessage].filter(Boolean).join('：');
-      // 计划 003 KTD4：配置类错误的轮次已返还额度，时间线上注明，避免申请人误以为用掉了一次重试机会
-      return detail.countsTowardLimit === false ? `${reason}（本轮不计入重试次数）` : reason;
+      const reason = [detail.errorCode, detail.errorMessage].filter(Boolean).join(': ');
+      return detail.countsTowardLimit === false ? `${reason} (not counted toward retry limit)` : reason;
     }
     case 'ENQUEUE_FAILED':
-      return detail.message ? `原因：${detail.message}` : '';
+      return detail.message ? `Reason: ${detail.message}` : '';
     case 'ATTEMPT_STARTED':
-      return `第 ${detail.roundNo ?? '-'} 轮第 ${detail.attemptNo ?? '-'} 次尝试`;
+      return `Round ${detail.roundNo ?? '-'}, Attempt #${detail.attemptNo ?? '-'}`;
     case 'ATTEMPT_INTERRUPTED':
-      return `第 ${detail.attemptNo ?? '-'} 次尝试结果未知（执行者 ${detail.workerId ?? '未知'}）`;
+      return `Attempt #${detail.attemptNo ?? '-'} outcome unknown (worker ${detail.workerId ?? 'unknown'})`;
     case 'RETRY_SCHEDULED':
       return detail.nextRetryAt
-        ? `预计 ${formatToDateTime(detail.nextRetryAt)} 进行第 ${detail.nextAttemptNo ?? '-'} 次尝试`
+        ? `Attempt #${detail.nextAttemptNo ?? '-'} scheduled for ${formatToDateTime(detail.nextRetryAt)}`
         : '';
     case 'ATTEMPT_SUCCEEDED':
-      return `实例 ${detail.instanceId ?? '-'}${detail.existing ? '（同一幂等键的已有实例）' : ''}`;
+      return `Instance ${detail.instanceId ?? '-'}${detail.existing ? ' (reused via idempotency key)' : ''}`;
     case 'PROVISIONED':
-      return `实例 ${detail.instanceId ?? '-'} / ${detail.privateIp ?? '-'}`;
+      return `Instance ${detail.instanceId ?? '-'} / ${detail.privateIp ?? '-'}`;
     case 'APPROVED':
     case 'REJECTED':
-      return detail.comment ? `意见：${detail.comment}` : '';
+      return detail.comment ? `Comment: ${detail.comment}` : '';
     case 'EXECUTION_QUEUED':
-      return `第 ${detail.roundNo ?? '-'} 轮，最多自动尝试 ${detail.maxAttempts ?? '-'} 次`;
+      return `Round ${detail.roundNo ?? '-'}, up to ${detail.maxAttempts ?? '-'} automatic attempts`;
     case 'EXECUTION_REQUEUED':
-      return `原任务状态 ${detail.previousJobState ?? '-'}，剩余自动尝试 ${detail.remainingAttempts ?? '-'} 次`;
+      return `Previous job state: ${detail.previousJobState ?? '-'}, ${detail.remainingAttempts ?? '-'} attempts remaining`;
     case 'RETRY_REQUESTED':
-      return `发起第 ${detail.roundNo ?? '-'} 轮开通`;
+      return `Started provisioning round ${detail.roundNo ?? '-'}`;
     case 'ROUNDS_RESET':
-      return `原因：${detail.reason ?? '-'}（轮次额度 ${detail.before?.roundCredit ?? '-'} → ${detail.after?.roundCredit ?? '-'}）`;
+      return `Reason: ${detail.reason ?? '-'} (round credit ${detail.before?.roundCredit ?? '-'} → ${detail.after?.roundCredit ?? '-'})`;
     default:
       return '';
   }

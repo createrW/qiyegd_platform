@@ -23,7 +23,7 @@ const contexts: BrowserContext[] = []
 
 /** 列表页的视口宽度要容得下表格的全部列（表格最小宽度 1800），否则靠右的列会被固定的操作列挡住；
  * 详情页用高视口，避免内容区内部滚动把时间线截断 */
-const LIST_VIEWPORT = { width: 2100, height: 950 }
+const LIST_VIEWPORT = { width: 2320, height: 950 }
 const DETAIL_VIEWPORT = { width: 1440, height: 2300 }
 /** 列数少的列表页用常规视口，截图在 README 里的缩放比例与详情页一致 */
 const PAGE_VIEWPORT = { width: 1440, height: 900 }
@@ -98,7 +98,7 @@ test('README 截图：追踪、详情与时间线、审批队列、我的申请�
   // 审计员：已开通工单的详情（状态、申请与实例信息、审批记录、执行轮次）
   const auditorDetail = await signedIn(browser, 'auditor', DETAIL_VIEWPORT)
   await openPage(auditorDetail, `/resource-ticket/detail?id=${provisioned.id}`)
-  await expect(auditorDetail.getByTestId('ticket-status')).toHaveText('已开通')
+  await expect(auditorDetail.getByTestId('ticket-status')).toHaveText('Provisioned')
   await expect(auditorDetail.locator('.ant-timeline-item').first()).toBeVisible()
   const provisionedCards = detailCards(auditorDetail)
   await shot(auditorDetail, 'detail-provisioned', provisionedCards.header, provisionedCards.executions)
@@ -119,7 +119,7 @@ test('README 截图：追踪、详情与时间线、审批队列、我的申请�
   // 申请人（演示数据里开通失败的工单属于 a_emp2）：失败原因、重试入口与完整的事件时间线
   const applicant = await signedIn(browser, 'a_emp2', DETAIL_VIEWPORT)
   await openPage(applicant, `/resource-ticket/detail?id=${failed.id}`)
-  await expect(applicant.getByTestId('ticket-status')).toHaveText('开通失败')
+  await expect(applicant.getByTestId('ticket-status')).toHaveText('Provisioning Failed')
   await expect(applicant.locator('.ant-timeline-item').first()).toBeVisible()
   const failedCards = detailCards(applicant)
   await shot(applicant, 'detail-failed-retry', failedCards.header, failedCards.executions)
@@ -128,9 +128,9 @@ test('README 截图：追踪、详情与时间线、审批队列、我的申请�
   // 申请人：新建申请表单
   await openPage(applicant, '/resource-ticket/my')
   await applicant.getByTestId('new-ticket').click()
-  const dialog = modal(applicant, '新建申请')
-  await fillTicketForm(applicant, dialog, { spec: '4 核 8G', osImage: 'Ubuntu 24.04', days: 14, purpose: '订单服务联调环境：验证库存扣减与支付回调' })
-  await expect(dialog.getByRole('button', { name: buttonName('提交') })).toBeVisible()
+  const dialog = modal(applicant, 'New Request')
+  await fillTicketForm(applicant, dialog, { spec: '4 vCPU / 8 GiB', osImage: 'Ubuntu 24.04', days: 14, purpose: 'Staging VM for order service & payment webhook integration' })
+  await expect(dialog.getByRole('button', { name: buttonName('Submit') })).toBeVisible()
   // 弹窗四周是半透明遮罩，留边会露出被遮住的页面内容；弹窗是圆角，贴边截取四个角也会露出遮罩，所以向内收 8 像素
   const dialogBody = dialog.locator('.ant-modal-content')
   await shot(applicant, 'ticket-form', dialogBody, dialogBody, -8)

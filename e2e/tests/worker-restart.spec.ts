@@ -30,25 +30,25 @@ test('AE8（在线状态）：崩溃恢复期间详情页徽标先离线后在�
   const ticketId = Number(readFileSync(ticketFile, 'utf8').trim())
 
   await openPage(page, `/resource-ticket/detail?id=${ticketId}`)
-  await expect(page.getByTestId('ticket-status')).toHaveText('开通中')
+  await expect(page.getByTestId('ticket-status')).toHaveText('Provisioning')
   const badge = page.getByTestId('worker-status')
 
   // worker 被 kill -9 后，心跳键 15 秒过期，徽标每 5 秒刷新
-  await expect(badge).toContainText('执行器离线', { timeout: 60_000 })
-  await expect(badge).toContainText('开通将在执行器恢复后继续')
+  await expect(badge).toContainText('Worker Offline', { timeout: 60_000 })
+  await expect(badge).toContainText('Provisioning will resume once a worker is back online')
   await screenshot(page, 'ae8-03-worker-offline-while-provisioning')
 
   await page.reload()
   const offlineSnapshot = await expectDetailMatchesApi(page, employee, ticketId)
   expect(offlineSnapshot.ticket.status).toBe('PROVISIONING')
-  await expect(badge).toContainText('执行器离线')
+  await expect(badge).toContainText('Worker Offline')
 
-  await expect(badge).toContainText('执行器在线', { timeout: 120_000 })
+  await expect(badge).toContainText('Worker Online', { timeout: 120_000 })
   await screenshot(page, 'ae8-04-worker-back-online')
 
-  await expect(page.getByTestId('ticket-status')).toHaveText('已开通', { timeout: 90_000 })
+  await expect(page.getByTestId('ticket-status')).toHaveText('Provisioned', { timeout: 90_000 })
   const final = await expectDetailMatchesApi(page, employee, ticketId)
   expect(final.executions[0].attempts.some((attempt: any) => attempt.status === 'INTERRUPTED')).toBe(true)
-  await expect(page.locator('.ant-timeline')).toContainText('尝试被中断')
+  await expect(page.locator('.ant-timeline')).toContainText('Attempt Interrupted')
   await screenshot(page, 'ae8-05-provisioned-after-worker-restart')
 })
